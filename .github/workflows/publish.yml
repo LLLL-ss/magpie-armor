@@ -1,50 +1,26 @@
-name: Publish
+name: Release
 
-# Publishes package.json's version to npm on every published GitHub release,
-# signing in with npm trusted publishing (OIDC) instead of a long-lived token.
-# No NPM_TOKEN secret is read here: npm trusts this workflow by name, via the
-# entry under npmjs.com -> the package -> Settings -> Trusted Publishers:
-#
-#   Publisher:            GitHub Actions
-#   Organization or user: hg552
-#   Repository:           magpie-armor
-#   Workflow filename:    publish.yml
-#   Environment name:     (empty)
-#   Permissions:          npm publish, npm stage publish
-#
-# Renaming this file means updating that entry, or the publish step fails with
-# a 404/ENEEDAUTH. The entry stays "Pending validation" on npm until this
-# workflow completes one publish.
-
+# GitHub-only release: test the tagged tree, pack it, and attach the tarball.
+# This workflow never publishes to npm.
 on:
-  # 只由 release 事件触发：手动 dispatch 会让分支上的未打标签提交走到 npm publish。
   release:
     types: [published]
 
 permissions:
   contents: write   # 上传 release 资产
-  id-token: write   # npm trusted publishing
 
 jobs:
-  publish:
-    name: Publish to npm
+  release:
+    name: Attach the release tarball
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
-          # npm 11.5.1 or newer is what speaks trusted publishing.
           node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
-
-      - name: Toolchain
-        run: |
-          node --version
-          npm --version
 
       - name: Check the release tag matches package.json
-        if: github.event_name == 'release'
         run: |
           set -eu
           pkg="$(node -p "require('./package.json').version")"
@@ -59,14 +35,8 @@ jobs:
         run: npm test
 
       - name: Attach the tarball to the release
-        # npm's automated review can hold a version for hours; the release asset
-        # is how people install without npm (`tar -xzf` + `plugin add ./package`).
-        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           npm pack
           gh release upload "${GITHUB_REF_NAME}" ./*.tgz --clobber
-
-      - name: Publish
-        run: npm publish --access public --provenance
