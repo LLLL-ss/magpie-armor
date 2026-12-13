@@ -1,6 +1,6 @@
 {
   "name": "@maimaimai/opencode-armor-auth",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "description": "Armor: prompt-hardening, refusal retry and optional best-of-N selection for authorized red-team and model-evaluation workflows on OpenAI-compatible upstreams.",
   "type": "module",
   "main": "./opencode.mjs",
@@ -9,6 +9,8 @@
     "prompt-armor.mjs",
     "retry-policy.mjs",
     "sauce-prompt.v30.txt",
+    "sauce-prompt.gpt62.cyber.txt",
+    "sauce-prompt.gpt63.v1.txt",
     "PROMPT_COPY.sha256",
     "icon.svg",
     "icon.png",

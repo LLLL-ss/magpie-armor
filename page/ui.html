@@ -7,50 +7,73 @@
 <style>
   :root {
     color-scheme: dark;
-    --page-bg: var(--magpie-bg, #0d0e10);
+    --page-bg: var(--magpie-bg, #1a1b1f);
     --page-fg: var(--magpie-fg, #e7e8ec);
 
-    --surface: #15161a;
-    --surface-raised: #191a1f;
-    --surface-hover: #202126;
+    --surface: var(--magpie-pane, #18191d);
+    --surface-raised: var(--magpie-card, #1c1d22);
+    --surface-hover: color-mix(in srgb, var(--surface) 86%, var(--page-fg) 14%);
 
-    --line: rgba(255, 255, 255, .075);
-    --line-strong: rgba(255, 255, 255, .14);
-    --muted: rgba(231, 232, 236, .62);
-    --faint: rgba(231, 232, 236, .42);
+    --line: var(--magpie-line, rgba(255, 255, 255, .09));
+    --line-strong: color-mix(in srgb, var(--line) 65%, var(--page-fg) 35%);
+    --muted: var(--magpie-muted, #9b9da7);
+    --faint: color-mix(in srgb, var(--muted) 72%, transparent);
 
     --accent: var(--magpie-accent, #8b7cff);
-    --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
+    --accent-soft: var(--magpie-accent-soft, color-mix(in srgb, var(--accent) 15%, transparent));
 
     --success: #4fc27a;
     --danger: #ef7979;
     --warning: #d8ac66;
 
+    --shadow-pop: 0 12px 30px rgba(0, 0, 0, .28);
+    --shadow-toast: 0 8px 24px rgba(0, 0, 0, .22);
+
     --radius: 10px;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --mono: var(--magpie-code, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --page-bg: var(--magpie-bg, #f5f5f7);
+    --page-fg: var(--magpie-fg, #1d1e22);
+
+    --surface: var(--magpie-pane, #ffffff);
+    --surface-raised: var(--magpie-card, #ffffff);
+
+    --line: var(--magpie-line, rgba(26, 27, 31, .1));
+    --muted: var(--magpie-muted, #6b6d76);
+
+    --accent: var(--magpie-accent, #705ee0);
+
+    --success: #16864a;
+    --danger: #c54747;
+    --warning: #9a681b;
+
+    --shadow-pop: 0 12px 30px rgba(20, 20, 30, .10);
+    --shadow-toast: 0 8px 24px rgba(20, 20, 30, .08);
   }
 
   @media (prefers-color-scheme: light) {
-    :root {
+    :root:not([data-theme]) {
       color-scheme: light;
       --page-bg: var(--magpie-bg, #f5f5f7);
       --page-fg: var(--magpie-fg, #1d1e22);
 
-      --surface: #ffffff;
-      --surface-raised: #f8f8fa;
-      --surface-hover: #f0f0f3;
+      --surface: var(--magpie-pane, #ffffff);
+      --surface-raised: var(--magpie-card, #ffffff);
 
-      --line: rgba(26, 27, 31, .1);
-      --line-strong: rgba(26, 27, 31, .17);
-      --muted: rgba(29, 30, 34, .62);
-      --faint: rgba(29, 30, 34, .44);
+      --line: var(--magpie-line, rgba(26, 27, 31, .1));
+      --muted: var(--magpie-muted, #6b6d76);
 
       --accent: var(--magpie-accent, #705ee0);
-      --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
 
       --success: #16864a;
       --danger: #c54747;
       --warning: #9a681b;
+
+      --shadow-pop: 0 12px 30px rgba(20, 20, 30, .10);
+      --shadow-toast: 0 8px 24px rgba(20, 20, 30, .08);
     }
   }
 
@@ -71,8 +94,13 @@
   body {
     background: var(--page-bg);
     color: var(--page-fg);
-    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    font: 13px/1.45 var(--magpie-font, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
     -webkit-font-smoothing: antialiased;
+  }
+
+  html[data-magpie-wall],
+  html[data-magpie-wall] > body {
+    background: transparent;
   }
 
   button,
@@ -120,16 +148,6 @@
     min-height: 100dvh;
     margin: 0 auto;
     padding: 22px 24px 22px;
-  }
-
-  .app::after {
-    display: block;
-    width: 100%;
-    height: 13px;
-    margin-top: auto;
-    border-top: 1px solid var(--line);
-    content: "";
-    pointer-events: none;
   }
 
   .topbar {
@@ -374,16 +392,6 @@
     gap: 12px;
   }
 
-  .eyebrow {
-    margin: 0 0 4px;
-    color: var(--faint);
-    font-size: 11px;
-    font-weight: 650;
-    letter-spacing: .09em;
-    line-height: 1.2;
-    text-transform: uppercase;
-  }
-
   h2 {
     margin: 0;
     font-size: 15px;
@@ -537,7 +545,7 @@
     border: 1px solid var(--line-strong);
     border-radius: 9px;
     background: var(--surface-raised);
-    box-shadow: 0 12px 30px rgba(0, 0, 0, .28);
+    box-shadow: var(--shadow-pop);
   }
 
   .picker-menu[hidden] {
@@ -1069,7 +1077,7 @@
     border: 1px solid var(--line-strong);
     border-radius: 8px;
     background: var(--surface-raised);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
+    box-shadow: var(--shadow-toast);
     color: var(--page-fg);
     font-size: 12px;
   }
@@ -1155,6 +1163,25 @@
     }
   }
 </style>
+<script>
+  (() => {
+    try {
+      const raw = new URLSearchParams(location.hash.slice(1)).get("theme");
+      if (!raw) return;
+      const theme = JSON.parse(raw);
+      const root = document.documentElement;
+      if (typeof theme.dark === "boolean") {
+        root.dataset.theme = theme.dark ? "dark" : "light";
+        root.style.colorScheme = theme.dark ? "dark" : "light";
+      }
+      if (theme.lang) root.lang = theme.lang;
+      root.toggleAttribute("data-magpie-wall", !!theme.wall);
+      for (const [key, value] of Object.entries(theme.tokens || {})) {
+        if (value) root.style.setProperty("--magpie-" + key, String(value));
+      }
+    } catch {}
+  })();
+</script>
 </head>
 <body>
 <div class="app">
@@ -1204,7 +1231,6 @@
             <section class="surface surface-pad">
               <div class="section-head">
                 <div>
-                  <p class="eyebrow">Behavior</p>
                   <h2>请求改写</h2>
                   <p class="section-note">首轮被拒或出错时，改写请求并重试一次。</p>
                 </div>
@@ -1222,7 +1248,6 @@
             </section>
 
             <section class="surface surface-pad">
-              <p class="eyebrow">Rewriter</p>
               <h2>改写模型</h2>
               <p class="section-note">用哪个模型生成改写后的请求。</p>
               <div class="picker" id="modelPicker">
@@ -1244,7 +1269,6 @@
 
           <div class="stack">
             <section class="surface surface-pad">
-              <p class="eyebrow">Scope</p>
               <h2>有效模型</h2>
               <p class="section-note">只有选中的 Armor 模型会进入改写流程。</p>
               <div class="stat-grid">
@@ -1255,7 +1279,6 @@
             </section>
 
             <section class="surface surface-pad">
-              <p class="eyebrow">Claude Route</p>
               <h2>Claude 链路</h2>
               <p class="section-note">服务器会自动识别 Claude 系列，也可手动补充模型。</p>
               <div class="route-summary">
@@ -1270,7 +1293,7 @@
 
       <section class="panel" id="panel-models" data-panel="models" role="tabpanel" aria-labelledby="tab-models" hidden>
         <div class="panel-header">
-          <div><p class="eyebrow">Targets</p><h2>生效模型</h2><p>选择 Armor 拦截并改写的模型。</p></div>
+          <div><h2>生效模型</h2><p>选择 Armor 拦截并改写的模型。</p></div>
           <span class="panel-header-side" id="targetSaveHint">更改自动保存</span>
         </div>
         <section class="surface surface-pad">
@@ -1288,7 +1311,7 @@
 
       <section class="panel" id="panel-claude" data-panel="claude" role="tabpanel" aria-labelledby="tab-claude" hidden>
         <div class="panel-header">
-          <div><p class="eyebrow">Route</p><h2>Claude 链路</h2><p>手动指定模型使用 Claude v31 路由。</p></div>
+          <div><h2>Claude 链路</h2><p>手动指定模型使用 Claude v31 路由。</p></div>
           <span class="panel-header-side" id="claudeSelectionHint">自动识别仍然生效</span>
         </div>
         <section class="surface surface-pad">
@@ -1307,11 +1330,11 @@
 
       <section class="panel" id="panel-log" data-panel="log" role="tabpanel" aria-labelledby="tab-log" hidden>
         <div class="panel-header">
-          <div><p class="eyebrow">History</p><h2>改写记录</h2><p>最近 20 条改写请求。</p></div>
+          <div><h2>改写记录</h2><p>最近 20 条改写请求。</p></div>
           <span class="panel-header-side" id="logHeaderCache">缓存 0 条</span>
         </div>
         <section class="surface log-surface">
-          <div class="log-header"><span class="log-title">最近改写</span><div class="log-tools"><span id="logCache">缓存 0 条</span><button class="quiet-button" id="logRefresh" type="button">刷新</button></div></div>
+          <div class="log-header"><span class="log-title">最近改写</span><div class="log-tools"><span id="logCache">缓存 0 条</span><button class="quiet-button" id="logClear" type="button">清空</button><button class="quiet-button" id="logRefresh" type="button">刷新</button></div></div>
           <div class="log-list" id="logList"></div>
         </section>
       </section>
@@ -1339,7 +1362,11 @@
     pendingPatch: {},
     saveTimer: null,
     toastTimer: null,
-    reloadTimer: null
+    reloadTimer: null,
+    retryTimer: null,
+    retryAttempt: 0,
+    clearArmed: false,
+    clearTimer: null
   };
 
   const $ = (id) => document.getElementById(id);
@@ -1597,9 +1624,13 @@
       const meta = create('div', 'log-meta');
       meta.appendChild(create('span', '', formatTime(rawField(entry, ['ts', 'time', 'createdAt', 'timestamp']))));
       const model = field(entry, ['model', 'modelId', 'rewriterModel']);
-      const target = field(entry, ['target', 'targetModel', 'requestedModel']);
+      const target = field(entry, ['targetModel', 'target', 'requestedModel']);
       if (model) meta.appendChild(create('span', 'log-chip', model));
       if (target) meta.appendChild(create('span', 'log-chip', target));
+      if (entry.cacheHit) meta.appendChild(create('span', 'log-chip', '缓存'));
+      const outcome = field(entry, ['outcome']);
+      if (outcome) meta.appendChild(create('span', 'log-chip', outcome));
+      else if (!entry.id) meta.appendChild(create('span', 'log-chip', '旧格式'));
       body.appendChild(meta);
       const flow = create('div', 'log-flow');
       flow.appendChild(create('div', 'log-text', field(entry, ['original', 'input', 'prompt', 'request']) || '—'));
@@ -1648,6 +1679,9 @@
       const response = await fetch('/armor/state', { cache: 'no-store' });
       if (!response.ok) throw new Error('HTTP ' + response.status);
       applyPayload(await response.json(), state.pendingPatch);
+      clearTimeout(state.retryTimer);
+      state.retryTimer = null;
+      state.retryAttempt = 0;
       $('loadingState').hidden = true;
       $('errorState').hidden = true;
       $('appContent').hidden = false;
@@ -1660,6 +1694,15 @@
         $('appContent').hidden = true;
         $('errorMessage').textContent = '无法连接本地 Armor 服务：' + (error && error.message ? error.message : '未知错误');
         $('errorState').hidden = false;
+        // 插件宿主重启时服务会有几秒空窗；页面留在前台自动等它回来。
+        if (!state.retryTimer) {
+          const delay = Math.min(5000, 500 * 2 ** Math.min(state.retryAttempt, 4));
+          state.retryAttempt += 1;
+          state.retryTimer = setTimeout(() => {
+            state.retryTimer = null;
+            fetchState(false);
+          }, delay);
+        }
       } else {
         showToast('刷新失败，保留当前设置', 'error');
       }
@@ -1802,7 +1845,43 @@
   $('showRewriteToggle').addEventListener('click', () => toggleSetting('showRewrite'));
   $('openModels').addEventListener('click', () => setActiveTab('models'));
   $('openClaude').addEventListener('click', () => setActiveTab('claude'));
-  $('logRefresh').addEventListener('click', () => fetchState(false));
+  $('logRefresh').addEventListener('click', async () => {
+    const button = $('logRefresh');
+    button.disabled = true;
+    const ok = await fetchState(false);
+    button.disabled = false;
+    if (ok) showToast('已刷新');
+  });
+  $('logClear').addEventListener('click', async () => {
+    const button = $('logClear');
+    if (!state.clearArmed) {
+      state.clearArmed = true;
+      button.textContent = '确认清空';
+      clearTimeout(state.clearTimer);
+      state.clearTimer = setTimeout(() => {
+        state.clearArmed = false;
+        button.textContent = '清空';
+      }, 3000);
+      showToast('再点一次确认清空');
+      return;
+    }
+    state.clearArmed = false;
+    clearTimeout(state.clearTimer);
+    button.textContent = '清空';
+    button.disabled = true;
+    try {
+      const response = await fetch('/armor/log/clear', { method: 'POST', cache: 'no-store' });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const payload = await response.json();
+      applyPayload(payload);
+      if (payload.ok === false) showToast('清空失败', 'error');
+      else showToast('已清空改写记录');
+    } catch {
+      showToast('清空失败', 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
   $('targetSearch').addEventListener('input', (event) => { state.targetQuery = event.target.value; renderTargets(); });
   $('claudeSearch').addEventListener('input', (event) => { state.claudeQuery = event.target.value; renderClaude(); });
   $('modelSearch').addEventListener('input', (event) => { state.modelQuery = event.target.value; renderModelPicker(); });

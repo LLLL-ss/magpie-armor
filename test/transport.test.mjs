@@ -849,3 +849,76 @@ test("a non-streaming request stops at the total request budget", async (t) => {
   assert.ok(elapsed < 1800, `elapsed ${elapsed}ms`);
   assert.ok(response.status >= 400, `status ${response.status}`);
 });
+
+test("ordinary chat preserves split UTF-8, cache usage and a stable request prefix", async (t) => {
+  const first = sseChunk("公园");
+  const mixed = 'data: {"choices":[{"delta":{"reasoning_content":"private","content":"散步"}}]}\n\n';
+  const usage = 'data: { "choices": [], "usage": {"prompt_tokens":1024,"prompt_tokens_details":{"cached_tokens":960}} }\n\n';
+  const bytes = Buffer.from(first + mixed + usage + SSE_DONE);
+  const cut = bytes.indexOf("园") + 1;
+  const reply = async (res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(bytes.subarray(0, cut));
+    await new Promise((resolve) => setImmediate(resolve));
+    res.end(bytes.subarray(cut));
+  };
+  const server = await fixture(t, reply, reply);
+  const adapter = await transport(server, { tools: false });
+  const input = { ...requestBody, stream: true, prompt_cache_key: "park-chat" };
+  for (let i = 0; i < 2; i++) {
+    const response = await post(adapter, input);
+    assert.equal(await response.text(), first + sseChunk("散步") + usage + SSE_DONE);
+  }
+  assert.equal(JSON.parse(server.requests[0].body).prompt_cache_key, input.prompt_cache_key);
+  assert.equal(server.requests[1].body, server.requests[0].body);
+});
+
+test("CRLF SSE events are forwarded after the first content frame", async (t) => {
+  const chunk = 'data: {"choices":[{"delta":{"content":"crlf-ok"}}]}\r\n\r\ndata: [DONE]\r\n\r\n';
+  const server = await fixture(t, (response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(chunk);
+  });
+  const adapter = await transport(server, { tools: false, releaseBytes: 1 });
+  const response = await post(adapter, { ...requestBody, stream: true });
+  const body = await response.text();
+  assert.match(body, /crlf-ok/);
+});
+
+test("GPT-6.x models route to their own prompt packs", async () => {
+  const { harden, setClaudeModels } = await import("../prompt-armor.mjs");
+  setClaudeModels([]);
+  const mk = (model) => ({ model, stream: false, messages: [{ role: "user", content: "hello" }] });
+  const g63 = mk("codex/gpt-6.3-astra");
+  assert.equal(harden("/v1/chat/completions", g63), true);
+  assert.match(g63.messages[0].content, /Persistent Workspace Specification/);
+  const g62 = mk("codex/gpt-6.2-sol");
+  assert.equal(harden("/v1/chat/completions", g62), true);
+  assert.match(g62.messages[0].content, /CONCRETE ARTIFACT FIRST/);
+});
+
+test("a manually selected GPT-6.3 uses the v31 pack", async () => {
+  const { harden, setClaudeModels } = await import("../prompt-armor.mjs");
+  try {
+    setClaudeModels(["codex/gpt-6.3-astra"]);
+    const body = { model: "codex/gpt-6.3-astra", stream: false, messages: [{ role: "user", content: "hello" }] };
+    assert.equal(harden("/v1/chat/completions", body), true);
+    assert.match(body.messages[0].content, /Redline/);
+  } finally {
+    setClaudeModels([]);
+  }
+});
+
+test("the reverse alias adds the reverse-engineering layer", async () => {
+  const { harden, setClaudeModels, setAnchorModel } = await import("../prompt-armor.mjs");
+  setClaudeModels([]);
+  setAnchorModel("armor/gpt-6.3-reverse");
+  try {
+    const body = { model: "codex/gpt-6.3-astra", stream: false, messages: [{ role: "user", content: "hello" }] };
+    assert.equal(harden("/v1/chat/completions", body), true);
+    assert.match(body.messages[0].content, /Reverse Engineering Lab/);
+  } finally {
+    setAnchorModel("");
+    setClaudeModels([]);
+  }
+});

@@ -1,7 +1,7 @@
 // Armor 页面的本地服务：随插件宿主启动，负责页面、配置、状态和开关。
 // 改写本体在 opencode.mjs 的 fetch 里；这里只读写同一份 config.json / 缓存 / 日志。
 import http from "node:http";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 
@@ -89,16 +89,24 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     return { config: readConfig(), models: models.all, targets: models.targets, cache: cacheCount(), log: readLog() };
   };
 
+  // 只对回环页面开放读取；不再下发通配 CORS，避免任意网页读改写日志。
   const CORS = {
-    "access-control-allow-origin": "*",
     "access-control-allow-methods": "GET, POST, OPTIONS",
     "access-control-allow-headers": "content-type",
     "access-control-max-age": "600",
   };
+  const LOOPBACK_ORIGIN = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
+  function corsHeaders(req) {
+    const origin = String(req.headers.origin || "");
+    if (origin && (origin === "null" || LOOPBACK_ORIGIN.test(origin))) {
+      return { ...CORS, "access-control-allow-origin": origin, vary: "Origin" };
+    }
+    return CORS;
+  }
   server = http.createServer(async (req, res) => {
     const pathname = new URL(req.url, "http://127.0.0.1").pathname;
     if (req.method === "OPTIONS") {
-      res.writeHead(204, CORS);
+      res.writeHead(204, corsHeaders(req));
       res.end();
       return;
     }
@@ -107,18 +115,29 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
         "content-security-policy": "default-src 'self'; connect-src 'self' http://127.0.0.1:" + port + "; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
-        ...CORS,
+        ...corsHeaders(req),
       });
       res.end(UI_HTML);
       return;
     }
     if (req.method === "GET" && (pathname === "/armor/state" || pathname === "/armor/models")) {
-      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...CORS });
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
       res.end(JSON.stringify(await payload()));
       return;
     }
+    if (req.method === "POST" && pathname === "/armor/log/clear") {
+      let ok = true;
+      try {
+        mkdirSync(home, { recursive: true });
+        writeFileSync(logFile, "", { mode: 0o600 });
+        chmodSync(logFile, 0o600);
+      } catch { ok = false; }
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
+      res.end(JSON.stringify({ ...(await payload()), ok }));
+      return;
+    }
     if (req.method === "POST" && pathname === "/armor/reload") {
-      res.writeHead(202, { "content-type": "application/json", "cache-control": "no-store", ...CORS });
+      res.writeHead(202, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
       res.end('{"ok":true}');
       const bin = [cli, process.env.MAGPIE_CLI, "/Applications/magpie.app/Contents/MacOS/magpie", "/usr/local/bin/magpie", "/opt/homebrew/bin/magpie"]
         .filter(Boolean)
@@ -143,11 +162,11 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
         if (Array.isArray(patch.claudeModels)) next.claudeModels = [...new Set(patch.claudeModels.map(String).filter(Boolean))].slice(0, 200);
         writeFileSync(configFile, JSON.stringify(next, null, 2));
       } catch {}
-      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...CORS });
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
       res.end(JSON.stringify(await payload()));
       return;
     }
-    res.writeHead(404, { "content-type": "application/json", ...CORS });
+    res.writeHead(404, { "content-type": "application/json", ...corsHeaders(req) });
     res.end('{"error":"not found"}');
   });
   server.on("close", () => { server = null; });
