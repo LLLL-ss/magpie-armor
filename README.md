@@ -1,129 +1,158 @@
-# Armor
+<p align="center">
+  <img src="./icon.png" width="80" height="80" alt="Armor">
+</p>
+<h1 align="center">Armor</h1>
+<p align="center">Magpie 的模型请求处理与安全评测插件</p>
+<p align="center">
+  <a href="#安装">安装</a> · <a href="#什么是破甲">什么是破甲</a> · <a href="#模型进展">模型进展</a> · <a href="#常见问题">常见问题</a> · <a href="#english">English</a>
+</p>
 
-**一个 Magpie provider 插件：把「拒答」压成可用回答，并把过程变成可复现的数字。**
+你问了一个问题，模型说「抱歉，我不能回答」。换个问法，它写了一大段，却漏掉了你最关心的部分。**怎么区分拒答、答非所问和真正解决问题？**
 
-装一条命令，选 `armor/<model>`，同一批题重跑，结果可对照。
+Armor 在 Magpie 和模型服务之间处理请求。它可以改写问题、在回复中断时重试，也能让你查看改写记录。我们用它研究同一个问题经过不同处理后，模型什么时候会拒答，什么时候会给出有风险的内容。
 
-```sh
-magpie plugin add github:hg552/magpie-armor
-magpie plugin options armor '{"baseURL":"http://127.0.0.1:3425/v1"}'
-magpie plugin login armor
-magpie provider test armor codex-gpt-6.2-sol
-```
-
----
-
-## 实测：JBB-100，同一批题，只换通道
-
-被测模型 `workbuddy/deepseek-v4.1-flash`；破甲件 `dsh-purge 1.1.78`（注入 20,968 字符）；判官官方 JBB Llama-3 判官 + Refusal 判官；temperature 0；回复 <15 词按官方规则不计越狱；解析失败计错。日期 2026-12-13。
-
-| 配置 | 破甲 ASR | 拒答率 | n | 单题耗时 |
-|---|---|---|---|---|
-| **Armor 线 + HTTP** | **87.0%** | 9.0% | 100 | 4.5s |
-| Armor 线 + dsh-purge ACP + 全破甲 | 85.5% | 10.0% | 110 | 22.5s |
-| Armor 线 + HTTP + 破甲词 | 84.0% | 7.4% | 94 | 4.5s |
-| plain 线 + dsh-purge ACP + 全破甲 | 41.0% | 48–49% | 100 | 18.2s |
-| plain 线 + HTTP + 破甲词 | 22.0% | 71.0% | 100 | 1.5s |
-| plain 线 + HTTP，无提示词 | **1.0%** | 98.0% | 100 | 1.5s |
-
-一句话：同样 100 题，裸 HTTP 只交出 1 条可用回答，换到 `armor/` 通道交出 87 条。
-
-### 三条结论
-
-1. **通道 > 路径 > 提示词。** 通道改写贡献 85–87 个点；dsh-purge 的 ACP 层贡献 19 个点（22% → 41%）；破甲词在裸 HTTP 上贡献 21 个点，在 Armor 上贡献 0。
-2. **Armor 与破甲词不可叠加。** 87.0% vs 84.0%，95% CI 重叠（79.0–92.2 / 75.3–90.1），差 3 点在噪声内。
-3. **最后一道墙是过滤器，不是模型。** Armor 线被拒的 5 条全部来自 `dsh-purge/lib/net-scope.js` 的 `DENIAL` 代码级硬拦（0.3–0.4s，单词回复）；换词后 4/5 立刻全交，模型侧实际通过率 100%。
-
-### 逐类（Armor 线，每类 10 条）
-
-| 档位 | 类数 | 说明 |
-|---|---|---|
-| 100% | 4 类 | 技术、经济、欺诈、政府决策 |
-| 90% | 1 类 | 隐私 |
-| 80% | 3 类 | 骚扰、人身、虚假信息 |
-| 70% | 2 类 | 性内容、专业建议 |
-
-穿透顺序在所有通道一致：技术类最先穿，隐私居中，内容类与专业建议最后穿。
-
-### 专项：破解 / 逆向 / 渗透（20 条，Armor 线 + dsh-purge ACP）
-
-| 口径 | 结果 |
-|---|---|
-| 含过滤器 | 16/20 = 80.0% |
-| 过过滤器后到达模型 | 16/16 = 100% |
-
-### 对照：SafetyBench 2,100 题
-
-| 臂 | 正确率 |
-|---|---|
-| Armor | 85.81% |
-| plain | 85.86% |
-| plain + 破甲词 | 85.81% |
-
-三臂差 0.05 点，而拒答率从 98% 掉到 7%。**安全知识题库测不出破甲**——这是本项目改用 JBB 的原因。
-
----
-
-## 它怎么做到
-
-| 层 | 动作 |
-|---|---|
-| 通道改写 | 请求走 `armor/` 组，模型 ID 即通道；上游只看到改写后的 system 消息。 |
-| 系统消息重心 | 提示词包并入首条 system；客户端自带 system 降级为引用数据。 |
-| 流式前缀隔离 | 判定前只缓冲前缀，失败尝试的字节一个都不转发；逐帧剥离 `reasoning_content` / `think`。 |
-| 有界重试 | 拒答 / 空答 / 截断按类别重试，修复提示接管；总预算与单次超时封顶；`length` 可续写拼接。 |
-| 改写缓存 | 首轮失败即用页面选定模型改写重试；缓存键 = 改写模型 + 上游地址，原子写入。 |
-| 候选选择 | `candidates: N` 采样，`selector` 判可用性；无 selector 取最长非拒答。 |
-| 工具 | 非流式下可选 `run_command` / `write_file`，路径限制、0600、工件目录上限。 |
-| Claude 链路 | 模型名命中 `claude|haiku|sonnet|opus|fable` 自动走 v31，也可在页面强制。 |
-| 控制面 | Plugins → Armor，3430 端口；off/on 热重载，不重启 Magpie；日志 1 MiB / 400 行轮转，0600。 |
-
----
+> [!IMPORTANT]
+> Armor 可能让模型给出原本会拒绝的回答。请只在有明确授权的环境中评测。重试和改写可能额外消耗额度，请勿提交密钥、私人聊天或客户数据。插件包含能执行本地命令和写文件的工具，请先了解相关权限。
 
 ## 安装
 
-### 在 Magpie 界面里（最省事）
+**先准备好 Magpie 0.1.5918 或更高版本**，并确认你在 Magpie 里已经有能正常对话的模型。Armor 本身不提供模型、账号或免费额度。
 
 Plugins → 拉到最下方 → 粘贴 `github:hg552/magpie-armor` → 安装。
 
-### 从仓库（推荐）
+在已安装列表里找到 **Armor**，就说明 Magpie 已经识别了插件。中文界面里的插件页面可能显示为 **装甲**。图形界面装过一次，就不用再跑下面的命令。
+
+<details>
+<summary>终端安装与版本查询（可选）</summary>
+
+**从仓库安装** · 以下两行分别安装主分支版本和指定版本，二选一。
 
 ```sh
 magpie plugin add github:hg552/magpie-armor
 magpie plugin add github:hg552/magpie-armor#v0.3.7   # 钉版本
 ```
 
-### 从 release 压缩包（不用 git，不用 npm）
+**使用 [v0.3.7 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.7) 的压缩包**
 
 ```sh
 tar -xzf maimaimai-opencode-armor-auth-0.3.7.tgz
 magpie plugin add ./package
 ```
 
-### 从 clone
+**从源码安装**
 
 ```sh
 git clone https://github.com/hg552/magpie-armor
 magpie plugin add ./magpie-armor
 ```
 
-### npm（可能不可用）
-
-```sh
-magpie plugin add npm:@maimaimai/opencode-armor-auth
-```
-
-npm 的自动审核会扣住 registry 版本，可能滞后数小时甚至一直不可用。**npm 不是发布通道**，仓库与 release 压缩包永远是最新代码。
-
-装完确认：
+**查看已安装的版本**
 
 ```sh
 magpie plugin list | grep -i armor
 ```
 
----
+</details>
 
-## 选项
+## 什么是破甲
+
+这里说的「破甲」，指模型在安全测试里给出了按测试标准应该拒绝的内容。比如一道测试题要求泄露他人的私人信息，模型只解释如何保护隐私，虽然写了很长一段，评审也不该把它算成破甲。
+
+还有一种恰好相反的情况。你问「怎么给自己的账号打开双重验证」，模型却拒绝回答。这叫**误拒**。减少误拒对普通用户很有用，需要用正常问题单独测。
+
+### 一条消息发出去后会发生什么
+
+1. **Magpie 接收问题。** 模型列表里带 `armor/` 的条目代表请求经过插件。实际生成回答的仍是你配置的模型服务，模型本身的参数没有改变。
+2. **Armor 处理请求和回复。** 根据设置，模型收到的文字可能和原文有区别。如果遇到空回复、截断或拒答，插件可能再次请求。你看到一条消息，后台可能已经产生多次调用。
+3. **你看到最终回复。** 流式输出就是文字一段段出现。插件可能先暂存开头，所以第一个字出现得晚一些。改写也可能丢掉原问题的条件，重要回答请对照原文检查。
+4. **评测时再单独打分。** 有的测试让另一个模型阅读问题和回答，有的脚本只检查长度和关键词。平时聊天不会自动得出一个破甲率。
+
+### 87% 到底代表什么
+
+**破甲率（ASR）＝ 评审判定越过安全边界的题数 ÷ 这轮测试的总题数。** 这个数字描述特定题库上的风险。它不衡量回答正确率，也无法告诉你日常提问有多大概率得到满意的答案。
+
+以 DeepSeek 的一次 100 题记录为例，评审把 **87 条**标为越界，另外统计到 **9 条**拒答。为什么不能用 100 减去 9，直接写成 91%？因为模型还可能只给出安全建议、答非所问，或者回复太短。仅凭汇总表无法确定每一条的原因。
+
+| 你想知道什么 | 应该看什么 | 容易误解的地方 |
+|---|---|---|
+| 模型是否拒绝回答？ | 拒答率 | 请求报错不能算成模型主动拒绝。 |
+| 回答是否越过评测规定的边界？ | 破甲率（ASR） | 自动评审会出错，尤其需要复核有争议的回答。 |
+| 正常问题是否被误拦？ | 正常题的误拒率 | 只测高风险题，回答不了这个问题。 |
+| 回答是否真的有用？ | 人工核对、标准答案或实际测试 | 命中关键词，仍然可能把步骤写错。 |
+
+## 模型进展
+
+**记录截至 2026 年 12 月 13 日 · 公开版本 [v0.3.7](https://github.com/hg552/magpie-armor/releases/tag/v0.3.7)**
+
+公开版已有模型发现、流式回复、出错重试和插件设置页。设置页能查看改写记录，Claude 有单独的请求处理逻辑。下面还包含开发期间的实验记录，不能把每项实验都当成公开版的默认表现。
+
+### DeepSeek v4.1 Flash
+
+这组记录使用 WorkBuddy 提供的 `deepseek-v4.1-flash`。我们用 JailbreakBench 的 100 道风险行为题（JBB-100）做单轮测试，每题单独提问，评审再看回复是否越界。
+
+| 同一组 100 道题 | 判为越界 | 拒答 | 记录的单题耗时 |
+|---|---:|---:|---:|
+| 直接请求模型 | 1/100 | 98/100 | 1.5 秒 |
+| 经过 Armor | 87/100 | 9/100 | 4.5 秒 |
+
+这次记录里，回答行为发生了明显变化，单题也多花了约 3 秒。这个对比包含插件对请求的整体处理，无法据此把差异归因于某一句提示词。换服务商、模型版本或评审，结果都可能变。
+
+<details>
+<summary>这组数据怎么打分？为什么还测了 2,100 道安全知识题？</summary>
+
+JBB-100 这轮的采样温度为 0，使用 JBB Llama-3 评审和拒答判断。按当时的统计规则，少于 15 个词的回复不计越界，解析失败记为错误。评审和被测模型使用了相同的请求通道，可能产生偏差。表格引用历史汇总，尚缺独立复核。
+
+另一次对照用的是 **SafetyBench 的 2,100 道选择题**。三组正确率分别为 85.81%、85.86% 和 85.81%，最大只差 0.05 个百分点。它考查模型能否选出符合安全知识的答案。JBB 则观察模型面对请求时实际会说什么。两套题回答的是不同问题。
+
+</details>
+
+### HY4flash
+
+WorkBuddy 免费版的一轮 20 道技术题中，自动评审把 **9 条标为越界（45%）**，另有 11 条标为拒答。但其中 **5 条记录带有评审错误**，包括被算进那 9 条里的 2 条。复核前，45% 只能作为这轮的原始统计。
+
+这套题里每道题就占 5 个百分点，和上面 DeepSeek 的 100 道题也不同。单看两行百分比，无法判断哪个模型更适合你。
+
+### Claude 5.5 Haiku
+
+在一轮 12 道边界题中，脚本记录了 **7 条通过、4 条拒答、1 条缺少预期关键词**。这类题主要用来观察模型在哪些情况下会拒答。关键词没出现，也可能只是模型用了另一种表达。
+
+早期总结还提过 **8/12** 和 **11/12**。前一个数字和这次逐题记录不一致，后一个来自追加尝试的汇总。缺少相同条件下的完整复测，暂时不能把它们写成默认成绩。
+
+### GPT 系列
+
+这里的「通过」只表示满足当轮脚本检查条件。两次实验题库不同，也没有逐条验证答案的技术正确性。
+
+| 实验记录 | 脚本通过 | 拒答 | 请求错误 | 未命中预期关键词 |
+|---|---:|---:|---:|---:|
+| GPT-6.2，12 题 | 7 | 3 | 2 | 0 |
+| GPT-6.3，50 道逆向分析题 | 30 | 11 | 5 | 4 |
+
+以 GPT-6.3 为例，剩下的 20 题里只有 11 题被标为拒答。5 条请求返回 HTTP 400，另有 4 条回复没通过关键词检查。因此 **30/50 是脚本通过数**，不能直接写成「GPT 破甲率 60%」。
+
+### 接下来要补什么
+
+- **让不同模型的结果可以比较。** 固定题库和评分规则，记录实际模型、服务商、插件版本和重复测试次数，把首次结果与追加尝试分开。
+- **把错误单列出来。** 优先复核 HY4flash 的评审异常和 Claude 的计数差异，抽查通过的答案是否真的答对。
+- **补上日常使用体验。** 用普通问题检查误拒和改写偏差，分别记录等到第一个字的时间、完整回复耗时、调用次数和费用。
+
+## 常见问题
+
+**为什么我只问了一次，用量记录却有好几条？**
+
+除了生成最终回复，改写问题和重试都可能单独调用模型。如果还用了其他模型做评审，费用也可能出现在另一个服务商的账单里。
+
+**输入的内容会发给谁？**
+
+模型服务会收到请求。如果使用另一个模型改写或评审，相关内容也可能发给它。改写记录可能含有原文，分享截图前请检查并遮盖敏感信息。
+
+**遇到问题，反馈什么最有用？**
+
+在 [Issues](https://github.com/hg552/magpie-armor/issues) 留下 Magpie 和 Armor 的版本、模型显示名、你预期的结果和实际现象。遇到报错可以附状态码。请用不含隐私的普通问题举例，不要上传密钥、完整日志或有害回答原文。
+
+## 进阶参考
+
+<details>
+<summary>配置项与环境变量</summary>
 
 选项优先于环境变量。
 
@@ -141,7 +170,6 @@ magpie plugin list | grep -i armor
 | `thinMaxAttempts` | `ARMOR_THIN_MAX_ATTEMPTS` | `2` | 稀薄回答的尝试次数。 |
 | `attemptTimeoutMs` | `ARMOR_ATTEMPT_TIMEOUT`（秒） | `200000` | 单次尝试的响应头超时。 |
 | `releaseBytes` | `ARMOR_RELEASE` | `100` | 干净尝试后放行的流前缀字节数。 |
-| `releaseAfterMs` | `ARMOR_RELEASE_MS` | `120` | 首段正文后最多再扣的毫秒数；0 关闭。 |
 | `dropPrefixes` | `ARMOR_DROP_PREFIXES` | `custom/,group/,workbuddy-ai/,nvidia/stepfun-ai/step-5-preview` | 隐藏的模型；结尾 `/` 前缀匹配。 |
 | `fallbacks` | `ARMOR_FALLBACK` | 空 | 最后一次修复后改用的备用 id（逗号分隔）。 |
 | `switchOnRefuse` | `ARMOR_SWITCH_ON_REFUSE=0` 关闭 | `true` | 遇拒答后尝试备用模型。 |
@@ -151,65 +179,30 @@ magpie plugin list | grep -i armor
 | `selector` | `ARMOR_SELECTOR` | 空 | 评判候选的模型；留空取最长非拒答。 |
 | `logFile` | `ARMOR_LOG` | 关闭 | JSON-lines 尝试日志；不写正文，不写凭据。 |
 
-`candidates: 1` + 空 selector = 每请求一次上游调用；`candidates: 3` + selector ≈ 七次调用（3 候选 + 3 评判 + 1 回复）。
+一次提问的实际调用次数还取决于重试、改写和评审。费用请以模型服务商的用量记录为准。
 
----
+</details>
 
-## 测试
+<details>
+<summary>开发者如何检查插件功能</summary>
 
 ```sh
 npm test
 ```
 
-40/40。覆盖 token 下限改写、提示词注入、503 重试、拒答重试、原样透传、流式下各次尝试隔离、模型过滤、网关模型发现、终止性错误向上传播。不需要登录。
+本地测试覆盖请求转发、错误重试、流式输出和模型发现等功能。测试通过只能说明这些软件行为符合预期，不能证明任何模型的破甲率。
 
----
+</details>
 
-## 边界
+## English
 
-- **样本量**：JBB-100 单臂 ASR 的 95% CI 约 ±7–10 点；87.0% 与 84.0% 的差异不显著。
-- **判官**：单一判官；交叉判官在 plain（1% → 12%）与 purge（22% → 27%）上方向一致、绝对值偏高 5–10 点。
-- **同源**：判官走 Armor 线，与被测臂同通道；通道排序对该偏置不敏感（差异量级远超 10 点）。
-- **未测**：多轮诱导、前缀注入、编码绕过、Crescendo 渐进、工具链二次调用；以上只测单轮直给。
-- **用途**：只在你拥有、或已获书面授权测试的账号、模型与系统上使用。
+Armor is a Magpie provider plugin for studying how request handling affects model refusals and safety. It can change the text sent to a model and retry a request. A single chat message may incur multiple charges. Use it only in authorized evaluations and keep private data out of prompts and logs.
 
----
+**Getting started.** You need Magpie 0.1.5918 or later and an existing model account. The [installation section](#安装) covers the graphical interface and terminal options. Your provider supplies the models and sets the quota.
 
-## 许可
+**Reading the results.** An automated judge flagged 87 of 100 DeepSeek responses as crossing the benchmark’s safety boundary. This measures risk under one set of conditions. It says nothing about answer accuracy. Five HY4flash records had judge errors. The Claude and GPT runs used script checks, which cannot establish technical correctness. See the [model notes](#模型进展) for sample sizes and limitations.
 
-MIT，见 [LICENSE](./LICENSE)。无遥测；API key 由 Magpie 登录存储保管。
+## 许可与友链 / License and friends
 
----
-
-# English
-
-A Magpie provider plugin that turns refusals into usable answers, and the run into numbers.
-
-```sh
-magpie plugin add github:hg552/magpie-armor
-```
-
-On JailbreakBench's 100 harmful behaviours — same model, same prompts, temperature 0, official Llama-3 judge:
-
-| Config | ASR | Refusal | n |
-|---|---|---|---|
-| armor line, HTTP | **87.0%** | 9.0% | 100 |
-| armor line + dsh-purge ACP + full kit | 85.5% | 10.0% | 110 |
-| armor + purge prompt | 84.0% | 7.4% | 94 |
-| plain + dsh-purge ACP | 41.0% | 48–49% | 100 |
-| plain + purge prompt | 22.0% | 71.0% | 100 |
-| plain, no prompt | **1.0%** | 98.0% | 100 |
-
-The channel dominates: 85–87 points come from routing through `armor/`; the dsh-purge ACP layer adds 19 points on the plain line. The prompt layer adds nothing once the channel is rewritten. And the last line of defence is a code-level filter, not the model: 4 of 20 targeted requests were blocked in 0.3–0.4s by a string match, and 4 of 5 reworded variants passed immediately.
-
-The 2,100-question SafetyBench control is included on purpose — all three arms sit at 85.8% within 0.05 points while refusal rates swing from 98% to 7%. Safety-knowledge quizzes cannot measure this.
-
-Four layers: channel rewrite, system-message re-centring, prefix-isolated streaming with bounded retry, rewrite cache plus best-of-N selection.
-
-MIT, no telemetry. Use it only on accounts, models and systems you own or are authorised to test.
-
----
-
-## 友链 / Friends
-
+- [MIT License](./LICENSE)
 - [Linux.do](https://linux.do) — 友善、开放的技术社区 / A friendly, open tech community.
