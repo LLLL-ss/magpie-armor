@@ -1,7 +1,7 @@
 // Armor 页面的本地服务：随插件宿主启动，负责页面、配置、状态和开关。
 // 改写本体在 opencode.mjs 的 fetch 里；这里只读写同一份 config.json / 缓存 / 日志。
 import http from "node:http";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync, openSync, writeSync, fsyncSync, closeSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 
@@ -9,6 +9,28 @@ const UI_HTML = (() => {
   try { return readFileSync(new URL("./page/ui.html", import.meta.url), "utf8"); }
   catch { return '<!doctype html><meta charset="utf-8"><body style="font:14px system-ui;padding:24px">UI 文件缺失：page/ui.html</body>'; }
 })();
+
+// 临时文件 → fsync → rename：进程被杀或写一半断电时留下的是旧文件，不是半个 JSON。
+// tmp 带 pid + 随机后缀，避免并发写入互相踩；rename 在 Windows 上以 REPLACE_EXISTING 覆盖。
+export function writeJsonAtomic(file, value) {
+  const text = JSON.stringify(value, null, 2);
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  let fd;
+  try {
+    fd = openSync(tmp, "w");
+    writeSync(fd, text);
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    renameSync(tmp, file);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) { try { closeSync(fd); } catch {} }
+    try { unlinkSync(tmp); } catch {}
+  }
+}
 
 let server = null;
 
@@ -35,7 +57,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     catch { return { ...DEFAULTS }; }
   };
   try {
-    if (!existsSync(configFile)) writeFileSync(configFile, JSON.stringify(DEFAULTS, null, 2));
+    if (!existsSync(configFile)) writeJsonAtomic(configFile, DEFAULTS);
   } catch {}
 
   let modelsAt = 0;
@@ -143,9 +165,15 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
         .filter(Boolean)
         .find((p) => { try { return existsSync(p); } catch { return false; } }) || "magpie";
       if (spec) {
-        const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
-        const cmd = `sleep 0.4; ${q(bin)} plugin off ${q(spec)}; sleep 0.5; ${q(bin)} plugin on ${q(spec)}`;
-        try { spawn("/bin/sh", ["-c", cmd], { detached: true, stdio: "ignore" }).unref(); } catch {}
+        // 无 shell：参数数组直传，spec/bin 里的空格或引号不会被当成命令。
+        // 用定时器代替 shell 的 sleep，顺序保持 off → on。
+        const run = (action) => {
+          try { spawn(bin, ["plugin", action, spec], { detached: true, stdio: "ignore" }).unref(); } catch {}
+        };
+        setTimeout(() => {
+          run("off");
+          setTimeout(() => run("on"), 500);
+        }, 400).unref?.();
       }
       return;
     }
@@ -160,7 +188,9 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
         if (typeof patch.rewriterModel === "string" && patch.rewriterModel) next.rewriterModel = patch.rewriterModel;
         if (Array.isArray(patch.targets)) next.targets = [...new Set(patch.targets.map(String))];
         if (Array.isArray(patch.claudeModels)) next.claudeModels = [...new Set(patch.claudeModels.map(String).filter(Boolean))].slice(0, 200);
-        writeFileSync(configFile, JSON.stringify(next, null, 2));
+        // 原子写之前先校验：坏数据不落盘，readConfig 始终能读回上一个有效版本。
+        if (typeof next.rewrite !== "boolean" || typeof next.showRewrite !== "boolean") throw new Error("invalid config");
+        writeJsonAtomic(configFile, next);
       } catch {}
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
       res.end(JSON.stringify(await payload()));

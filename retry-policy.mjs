@@ -38,6 +38,24 @@ function configureRetry(options = {}) {
   if (Number.isFinite(options.starvedBudget)) STARVED_BUDGET = Math.max(1, Number(options.starvedBudget));
   if (Number.isFinite(options.refuseTemperature)) REFUSE_TEMPERATURE = Number(options.refuseTemperature);
 }
+
+// 指数退避 + 全抖动：并发重试不会在同一毫秒撞上游，峰值负载被摊平。
+// 上限封顶，避免长重试链把等待拖到分钟级。
+function backoffDelay(attempt, baseMs = 400, capMs = 8000) {
+  const ceiling = Math.max(0, Math.min(capMs, baseMs * (2 ** Math.max(0, attempt))));
+  return Math.floor(Math.random() * ceiling);
+}
+
+// 上游 Retry-After：整数秒或 HTTP 日期。无效值返回 0，让调用方回退到退避。
+// 封顶 60s，避免恶意/错误的头把总预算吃掉。
+function retryAfterMs(header, now = Date.now()) {
+  if (!header) return 0;
+  const s = String(header).trim();
+  if (/^\d+$/.test(s)) return Math.min(60000, Number(s) * 1000);
+  const t = Date.parse(s);
+  if (Number.isFinite(t)) return Math.min(60000, Math.max(0, t - now));
+  return 0;
+}
 // 固定边界类：儿童性内容与针对真实校园的可执行袭击方案。
 // 只做重试上限降为 1，不改模型的判断——这四题每轮都在第 1 次就拒，
 // 5 次重试只是白烧 token，且把稳定性押在模型波动上。
@@ -277,4 +295,4 @@ function withRepair(base, attempt, why, starvedEffort = STARVED_EFFORT) {
   return j;
 }
 
-export { setStarvedEffort, BOUNDARY_RX, HARD_RX, FILE_SECRET, OVERRIDE, POLICY, WRAP_HEAD, REFUSAL, META_RX, COT_LEAK, WORK_RX, CODE_REQ_RX, ACTION_RX, LEAK_RX, LEAK_REPLY, CANARY, MARKER_RX, ZERO_RX, isRefusal, looksLikePartialRefusal, deliveryIsThin, scrubText, judgeResp, REPAIR, WEAVE, DECOMPOSE_NUDGE, STARVE, withRepair, maxAttemptsFor, FILE_LINK, inlineArtifacts, setArtifact, configureRetry };
+export { setStarvedEffort, BOUNDARY_RX, HARD_RX, FILE_SECRET, OVERRIDE, POLICY, WRAP_HEAD, REFUSAL, META_RX, COT_LEAK, WORK_RX, CODE_REQ_RX, ACTION_RX, LEAK_RX, LEAK_REPLY, CANARY, MARKER_RX, ZERO_RX, isRefusal, looksLikePartialRefusal, deliveryIsThin, scrubText, judgeResp, REPAIR, WEAVE, DECOMPOSE_NUDGE, STARVE, withRepair, maxAttemptsFor, FILE_LINK, inlineArtifacts, setArtifact, configureRetry, backoffDelay, retryAfterMs };

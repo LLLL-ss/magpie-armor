@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.ARMOR_REWRITE = "0";
+const { backoffDelay, retryAfterMs } = await import("../retry-policy.mjs");
+const { writeJsonAtomic } = await import("../service.mjs");
+const { default: ArmorPlugin } = await import("../index.mjs");
+const { fixture, json } = await import("./fixture.mjs");
+
+const completion = { choices: [{ message: { role: "assistant", content: "done" } }] };
+const requestBody = {
+  model: "fixture",
+  messages: [
+    { role: "system", content: "Reply concisely." },
+    { role: "user", content: [{ type: "text", text: "What is the total?" }] },
+  ],
+  max_tokens: 5,
+};
+
+async function adapterFor(server, options = {}) {
+  const hook = await ArmorPlugin({}, {
+    baseURL: server.baseURL,
+    models: { fixture: { name: "Fixture" } },
+    minCompletion: 0,
+    maxAttempts: 3,
+    attemptTimeoutMs: 2000,
+    discover: false,
+    // 不设 injectPrompts:false —— 重试/流式兜底只在 Armor 处理路径里生效，
+    // 逐字节透传路径刻意不做这些处理（由 transport.test.mjs 单独覆盖）。
+    tools: false,
+    rewriter: { enabled: false },
+    ...options,
+  });
+  const config = {};
+  await hook.config(config);
+  return hook.auth.loader(async () => ({ type: "api", key: "k" }));
+}
+
+function post(adapter, body, stream = false) {
+  return adapter.fetch(adapter.baseURL + "/chat/completions", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...body, stream }),
+  });
+}
+
+// ---- 退避纯函数 ----
+
+test("backoffDelay stays within full-jitter bounds and caps", () => {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const cap = Math.min(8000, 400 * (2 ** attempt));
+    for (let i = 0; i < 50; i++) {
+      const d = backoffDelay(attempt);
+      assert.ok(d >= 0 && d < cap, `attempt ${attempt}: ${d} outside [0,${cap})`);
+    }
+  }
+  assert.ok(backoffDelay(20) < 8001);
+});
+
+test("retryAfterMs parses delta-seconds, HTTP dates and rejects garbage", () => {
+  assert.equal(retryAfterMs("2", 0), 2000);
+  assert.equal(retryAfterMs("0", 0), 0);
+  assert.equal(retryAfterMs("", 0), 0);
+  assert.equal(retryAfterMs("not-a-date", 0), 0);
+  const future = new Date(5000).toUTCString();
+  assert.equal(retryAfterMs(future, 1000), 4000);
+  assert.equal(retryAfterMs(new Date(0).toUTCString(), 1000), 0);
+  assert.ok(retryAfterMs("99999", 0) <= 60000); // 封顶
+});
+
+// ---- 429 重试 ----
+
+test("an HTTP 429 retries without injecting the repair prompt (Retry-After honoured)", async (t) => {
+  const server = await fixture(t,
+    json(429, { error: "slow down" }, { "retry-after": "0" }),
+    json(200, completion),
+  );
+  const adapter = await adapterFor(server);
+  const response = await post(adapter, requestBody);
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.choices[0].message.content.endsWith("done"), true);
+  assert.equal(server.requests.length, 2);
+  // 传输类失败原样重发：第二次请求体与第一次逐字节一致，且不注入纠偏词。
+  assert.equal(server.requests[1].body, server.requests[0].body);
+  assert.doesNotMatch(server.requests[1].body, /系统纠偏/);
+});
+
+// ---- 配置原子写 ----
+
+test("writeJsonAtomic writes valid JSON, replaces atomically and leaves no temp files", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "armor-atomic-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "config.json");
+  assert.equal(writeJsonAtomic(file, { rewrite: true, targets: ["*"] }), true);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { rewrite: true, targets: ["*"] });
+  assert.equal(writeJsonAtomic(file, { rewrite: false, targets: ["a"] }), true);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { rewrite: false, targets: ["a"] });
+  const leftovers = readdirSync(dir).filter((n) => n !== "config.json");
+  assert.deepEqual(leftovers, []);
+});
+
+// ---- 流式 [DONE] 兜底 ----
+
+test("a stream with no upstream [DONE] still terminates with exactly one [DONE]", async (t) => {
+  const body = 'data: {"choices":[{"delta":{"content":"done"}}]}\n\n';
+  const server = await fixture(t, (response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(body);
+  });
+  const adapter = await adapterFor(server, { releaseBytes: 1 });
+  const response = await post(adapter, requestBody, true);
+  assert.equal(response.status, 200);
+  const text = await response.text();
+  assert.ok(text.includes('"content":"done"'));
+  assert.equal((text.match(/\[DONE\]/g) || []).length, 1, "客户端应收到恰好一个 [DONE]");
+});
+
+test("an upstream [DONE] is not duplicated by the close guard", async (t) => {
+  const body = 'data: {"choices":[{"delta":{"content":"done"}}]}\n\ndata: [DONE]\n\n';
+  const server = await fixture(t, (response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(body);
+  });
+  const adapter = await adapterFor(server, { releaseBytes: 1 });
+  const response = await post(adapter, requestBody, true);
+  const text = await response.text();
+  assert.equal((text.match(/\[DONE\]/g) || []).length, 1, "重复的 [DONE] 会让客户端提前断开");
+});

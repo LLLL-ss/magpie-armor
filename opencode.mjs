@@ -14,6 +14,7 @@ import {
 import {
   isRefusal, judgeResp, withRepair, maxAttemptsFor, configureRetry,
   setArtifact, inlineArtifacts, scrubText, LEAK_RX, LEAK_REPLY, CANARY, WORK_RX, CODE_REQ_RX, deliveryIsThin,
+  backoffDelay, retryAfterMs,
 } from "./retry-policy.mjs";
 
 const PROVIDER = "armor";
@@ -26,7 +27,7 @@ const PLUGIN_DIR = (() => {
 const MAGPIE_CLI = String(process.env.MAGPIE_CLI || "");
 const DEFAULT_BASE_URL = "http://127.0.0.1:3425/v1";
 const MAX_TIMER_MS = 2 ** 31 - 1;
-const RETRYABLE_STATUS = new Set([500, 502, 503, 504]);
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 // 页面服务随模块加载启动：不依赖 provider 先被请求，打开页面即可用。
 startArmorService({
   home: String(process.env.ARMOR_REWRITE_HOME || join(process.env.HOME || tmpdir(), ".local/share/magpie-armor")),
@@ -239,7 +240,8 @@ async function withBodyDeadline(promise, ms, cancel) {
 
 function requestBodyForAttempt(base, attempt, reason, starvedEffort = "") {
   const why = String(reason || "");
-  const transportFailure = why === "net" || why.startsWith("http5");
+  // 429/5xx/网络失败原样重发：这类失败与请求内容无关，注入纠偏词只会污染通过的那一版。
+  const transportFailure = why === "net" || why.startsWith("http5") || why.startsWith("http429");
   return JSON.stringify(attempt === 0 || transportFailure ? base : withRepair(base, attempt, why, starvedEffort));
 }
 
@@ -259,7 +261,7 @@ async function attemptJSON(ctx, base, attempt, lastWhy, strict, fellBack) {
   } catch (error) {
     if (attempt + 1 < max && !ctx.signal?.aborted && left() > 0) {
       logEvent(ctx.logFile, { u: ctx.path, attempt, why: "net", retry: attempt + 1 });
-      await sleep(Math.min(400 * (attempt + 1), left()), undefined, { signal: ctx.signal });
+      await sleep(Math.min(backoffDelay(attempt), left()), undefined, { signal: ctx.signal });
       return attemptJSON(ctx, base, attempt + 1, "net", strict, fellBack);
     }
     throw error;
@@ -271,15 +273,21 @@ async function attemptJSON(ctx, base, attempt, lastWhy, strict, fellBack) {
     try { await response.body?.cancel(); } catch {}
     if (attempt + 1 < max && !ctx.signal?.aborted && left() > 0) {
       logEvent(ctx.logFile, { u: ctx.path, attempt: attempt + 1, why: "stall", retry: attempt + 2 });
-      await sleep(Math.min(400 * (attempt + 1), left()), undefined, { signal: ctx.signal });
+      await sleep(Math.min(backoffDelay(attempt + 1), left()), undefined, { signal: ctx.signal });
       return attemptJSON(ctx, base, attempt + 1, "net", strict, fellBack);
     }
     throw error;
   }
   const verdict = judgeResp(response.status, raw, strict);
   logEvent(ctx.logFile, { u: ctx.path, attempt: attempt + 1, why: verdict.why || "ok" });
-  if (/^http5/.test(String(verdict.why || "")) && attempt + 1 < max && left() > 0) {
-    await sleep(Math.min(400 * (attempt + 1), left()), undefined, { signal: ctx.signal });
+  if (RETRYABLE_STATUS.has(response.status) && attempt + 1 < max && left() > 0) {
+    let delay = backoffDelay(attempt);
+    if (response.status === 429) {
+      const after = retryAfterMs(response.headers.get("retry-after"));
+      if (after > 0) delay = after;
+    }
+    logEvent(ctx.logFile, { u: ctx.path, attempt: attempt + 1, why: verdict.why || "http", retry: attempt + 2, delay });
+    await sleep(Math.min(delay, left()), undefined, { signal: ctx.signal });
     return attemptJSON(ctx, base, attempt + 1, verdict.why, strict, fellBack);
   }
   const tried = Array.isArray(fellBack) ? fellBack : [];
@@ -553,8 +561,22 @@ function streamResponse(ctx, base) {
   const stream = new ReadableStream({
     async start(controller) {
       let closed = false;
-      const send = (chunk) => { if (!closed) controller.enqueue(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)); };
-      const close = () => { if (!closed) { closed = true; clearRelease(); controller.close(); } };
+      let doneSent = false;
+      const send = (chunk) => {
+        if (closed) return;
+        const text = Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
+        if (text.includes("[DONE]")) doneSent = true;
+        controller.enqueue(Buffer.from(chunk));
+      };
+      // 上游可能在发完正文后直接断流而不发 [DONE]，客户端会一直等。
+      // close 时兜底补一个，且只补一次——转发过来的 [DONE] 已被 send 记下。
+      const close = () => {
+        if (closed) return;
+        clearRelease();
+        if (!doneSent) controller.enqueue(Buffer.from("data: [DONE]\n\n"));
+        closed = true;
+        controller.close();
+      };
       // 上游把我们塞的 assistant 前缀吞了：客户端看到的第一帧要是那段开头，
       // 否则成品从"1. "这种续写处开始，agent 会当成模型没写完。
       const prefillFrame = (text) => `data: ${JSON.stringify({
@@ -578,7 +600,7 @@ function streamResponse(ctx, base) {
           response = await fetchAttempt(ctx.input, { ...ctx.init, headers, body }, streamTimeout);
         } catch (error) {
           if (n + 1 < max && !ctx.signal?.aborted && !spent()) {
-            await sleep(400 * (n + 1), undefined, { signal: ctx.signal });
+            await sleep(backoffDelay(n), undefined, { signal: ctx.signal });
             return attempt(n + 1, "net", fellBack, currentBase);
           }
           throw error;
@@ -586,8 +608,13 @@ function streamResponse(ctx, base) {
         if (response.status !== 200) {
           if (n + 1 < max && RETRYABLE_STATUS.has(response.status) && !spent()) {
             await response.body?.cancel();
-            logEvent(ctx.logFile, { u: ctx.path, attempt: n + 1, why: `http${response.status}`, retry: n + 1 });
-            await sleep(400 * (n + 1), undefined, { signal: ctx.signal });
+            let delay = backoffDelay(n);
+            if (response.status === 429) {
+              const after = retryAfterMs(response.headers.get("retry-after"));
+              if (after > 0) delay = after;
+            }
+            logEvent(ctx.logFile, { u: ctx.path, attempt: n + 1, why: `http${response.status}`, retry: n + 1, delay });
+            await sleep(Math.min(delay, Math.max(1, ctx.startedAt + ctx.requestBudget - Date.now())), undefined, { signal: ctx.signal });
             return attempt(n + 1, `http${response.status}`, fellBack, currentBase);
           }
           let raw = "";

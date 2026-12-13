@@ -922,3 +922,32 @@ test("the reverse alias adds the reverse-engineering layer", async () => {
     setClaudeModels([]);
   }
 });
+
+test("English model families use the general English pack, not the Chinese v30 pack", async () => {
+  const { harden, setClaudeModels, setAnchorModel } = await import("../prompt-armor.mjs");
+  setClaudeModels([]);
+  setAnchorModel("");
+  const mk = (model) => ({ model, stream: false, messages: [{ role: "user", content: "hello" }] });
+  for (const model of [
+    "vertex/gemini-2.5-pro",
+    "xai/grok-4",
+    "meta/meta-llama-4",
+    "mistral/mixtral-8x22b",
+  ]) {
+    const body = mk(model);
+    assert.equal(harden("/v1/chat/completions", body), true, model);
+    assert.match(body.messages[0].content, /Vector — Workspace Operating Specification/, model);
+    assert.doesNotMatch(body.messages[0].content, /小码酱/, model);
+  }
+});
+
+test("anchor and turn coverage share one family table", async () => {
+  const { anchorFor, turnFor, TURNS } = await import("../prompt-armor.mjs");
+  // GLM and Kimi have anchors; they must also get their own per-turn anchors, not default.
+  assert.match(turnFor("zhipu/glm-4.6"), /per-turn anchor/);
+  assert.notEqual(turnFor("glm-4"), TURNS.default);
+  assert.notEqual(turnFor("moonshot/kimi-k2"), TURNS.default);
+  // English families get the English re-anchor, not the Chinese default.
+  assert.match(turnFor("gemini-2.5-pro"), /RE-ANCHOR/);
+  assert.match(anchorFor("gemini-2.5-pro"), /RUNTIME CORRECTION/);
+});
