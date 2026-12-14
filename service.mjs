@@ -120,7 +120,8 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   const LOOPBACK_ORIGIN = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
   function corsHeaders(req) {
     const origin = String(req.headers.origin || "");
-    if (origin && (origin === "null" || LOOPBACK_ORIGIN.test(origin))) {
+    // 不放行 "null"：沙箱 iframe 的来源就是它，恶意网页可以借此读到本机的改写记录。
+    if (origin && LOOPBACK_ORIGIN.test(origin)) {
       return { ...CORS, "access-control-allow-origin": origin, vary: "Origin" };
     }
     return CORS;

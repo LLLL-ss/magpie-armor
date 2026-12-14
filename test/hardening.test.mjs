@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.ARMOR_REWRITE = "0";
 const { backoffDelay, retryAfterMs } = await import("../retry-policy.mjs");
-const { writeJsonAtomic } = await import("../service.mjs");
+const { writeJsonAtomic, startArmorService } = await import("../service.mjs");
 const { default: ArmorPlugin } = await import("../index.mjs");
 const { fixture, json } = await import("./fixture.mjs");
 
@@ -101,6 +101,35 @@ test("writeJsonAtomic writes valid JSON, replaces atomically and leaves no temp 
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { rewrite: false, targets: ["a"] });
   const leftovers = readdirSync(dir).filter((n) => n !== "config.json");
   assert.deepEqual(leftovers, []);
+});
+
+// ---- 页面服务：来源限制与写入失败 ----
+
+test("the page service only lets loopback origins read, and reports write failures", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "armor-svc-"));
+  const service = startArmorService({ home: dir, port: 0 });
+  t.after(() => { service.close(); chmodSync(dir, 0o755); rmSync(dir, { recursive: true, force: true }); });
+  if (!service.address()) await new Promise((resolve, reject) => { service.once("listening", resolve); service.once("error", reject); });
+  const base = `http://127.0.0.1:${service.address().port}`;
+
+  const loopback = await fetch(`${base}/armor/state`, { headers: { origin: "http://127.0.0.1:5173" } });
+  assert.equal(loopback.headers.get("access-control-allow-origin"), "http://127.0.0.1:5173");
+  for (const origin of ["https://evil.example", "null", "http://127.0.0.1.evil.example"]) {
+    const res = await fetch(`${base}/armor/state`, { headers: { origin } });
+    assert.equal(res.headers.get("access-control-allow-origin"), null, `${origin} 不应被允许读取`);
+  }
+
+  const bad = await fetch(`${base}/armor/config`, { method: "POST", headers: { "content-type": "application/json" }, body: "{not json" });
+  assert.equal(bad.status, 400);
+  const good = await fetch(`${base}/armor/config`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ showRewrite: false }) });
+  assert.equal(good.status, 200);
+  const file = join(dir, "config.json");
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).showRewrite, false);
+
+  chmodSync(dir, 0o555);
+  const denied = await fetch(`${base}/armor/config`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ showRewrite: true }) });
+  assert.equal(denied.status, 400, "写入失败必须报错，不能让页面以为已保存");
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).showRewrite, false);
 });
 
 // ---- 流式 [DONE] 兜底 ----
