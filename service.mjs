@@ -209,9 +209,11 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   // 升级插件时新旧宿主会短暂同时占着端口。旧宿主退出后要自己接上：
   // 否则页面会一直连不上，而 EADDRINUSE 原本是静默的，只能靠手动开关插件恢复。
   let bindAttempts = 0;
-  const listen = () => server.listen(port, "127.0.0.1", () => {
+  // 回调只注册一次：每次重试都带回调会在同一个 Server 上越挂越多，超过 10 个就触发泄漏警告。
+  server.once("listening", () => {
     try { console.error(`[armor] page service on http://127.0.0.1:${port}`); } catch {}
   });
+  const listen = () => server.listen(port, "127.0.0.1");
   server.on("error", (error) => {
     if (error && error.code === "EADDRINUSE" && bindAttempts < 20) {
       bindAttempts++;

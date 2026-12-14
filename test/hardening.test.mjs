@@ -183,8 +183,13 @@ test("the page service takes over the port once the previous owner lets go", asy
     const holder = createServer();
     await new Promise((resolve, reject) => { holder.once("error", reject); holder.listen(port, "127.0.0.1", resolve); });
     const service = startArmorService({ home: process.env.ARMOR_TEST_HOME, port });
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const early = service.listenerCount("listening");
+    await new Promise((resolve) => setTimeout(resolve, 700));
     if (service.listening) fail("bound while the port was taken");
+    // 重试期间监听器数量不能增长（成功后会清空，所以只能在端口还被占着时检查）。
+    const late = service.listenerCount("listening");
+    if (late > early) fail("listening listeners grow while retrying: " + early + " -> " + late);
     await new Promise((resolve) => holder.close(resolve));
     const deadline = Date.now() + 5000;
     while (!service.listening && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
