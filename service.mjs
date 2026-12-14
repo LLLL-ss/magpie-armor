@@ -214,5 +214,8 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   server.listen(port, "127.0.0.1", () => {
     try { console.error(`[armor] page service on http://127.0.0.1:${port}`); } catch {}
   });
+  // 页面服务不应该把进程「钉」在事件循环上：插件宿主和测试进程都有自己的生命周期。
+  // 不 unref 的话，端口空闲的环境（CI、干净的机器）里只要 import 插件，进程就永远不退出。
+  server.unref?.();
   return server;
 }

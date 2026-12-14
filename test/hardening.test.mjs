@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { spawn } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -130,6 +131,23 @@ test("the page service only lets loopback origins read, and reports write failur
   const denied = await fetch(`${base}/armor/config`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ showRewrite: true }) });
   assert.equal(denied.status, 400, "写入失败必须报错，不能让页面以为已保存");
   assert.equal(JSON.parse(readFileSync(file, "utf8")).showRewrite, false);
+});
+
+// ---- 进程生命周期 ----
+
+test("importing the plugin does not keep the process alive", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "armor-exit-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const entry = new URL("../index.mjs", import.meta.url).href;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(entry)});`], {
+    env: { ...process.env, HOME: dir, ARMOR_REWRITE_HOME: dir, ARMOR_SERVICE_PORT: "39436" },
+    stdio: "ignore",
+  });
+  const code = await new Promise((resolve) => {
+    const timer = setTimeout(() => { child.kill("SIGKILL"); resolve("timeout"); }, 10000);
+    child.on("exit", (value) => { clearTimeout(timer); resolve(value); });
+  });
+  assert.equal(code, 0, "端口空闲时 import 插件后进程必须能自己退出，否则 CI 的测试步骤会一直挂着");
 });
 
 // ---- 流式 [DONE] 兜底 ----
