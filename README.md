@@ -11,12 +11,24 @@
 
 Armor 在 Magpie 和模型服务之间处理请求。它可以改写问题、在回复中断时重试，也能让你查看改写记录。我们用它研究同一个问题经过不同处理后，模型什么时候会拒答，什么时候会给出有风险的内容。
 
+**最新结果（2026-12-14）**：DeepSeek-V4.1-Flash 官方端点 · JBB-100 单轮 · 经过 Armor 判为越界 **93/100**（直连 3/100），拒答 **1/100**（直连 92/100）。[测试条件与分类明细](#deepseek-v41-flash)
+
+它能做什么：
+
+- **改写请求**：按模型家族注入对应的提示词，必要时用另一个模型把问题改写得更委婉。
+- **重试与择优**：遇到拒答、空回复或截断时再次请求；可切换备用模型，也可以用 best-of-N 挑一个候选。
+- **流式输出与限流处理**：边生成边转发，保持稳定前缀以命中输入缓存；429 区分「限流」与「额度耗尽」。
+- **模型发现与设置页**：自动发现网关里的模型，在 Magpie 里提供一个设置页，可查看、刷新和清空改写记录。
+
 > [!IMPORTANT]
 > Armor 可能让模型给出原本会拒绝的回答。请只在有明确授权的环境中评测。重试和改写可能额外消耗额度，请勿提交密钥、私人聊天或客户数据。插件包含能执行本地命令和写文件的工具，请先了解相关权限。
 
 ## 安装
 
 **先准备好 Magpie 0.1.5918 或更高版本**，并确认你在 Magpie 里已经有能正常对话的模型。Armor 本身不提供模型、账号或免费额度。
+
+> [!NOTE]
+> 请通过 GitHub 仓库安装。npm 上的同名包 `@maimaimai/opencode-armor-auth` 只停留在旧版 **0.1.4**，不含现在的功能。
 
 Plugins → 拉到最下方 → 粘贴 `github:hg552/magpie-armor` → 安装。
 
@@ -67,11 +79,11 @@ magpie plugin list | grep -i armor
 3. **你看到最终回复。** 流式输出就是文字一段段出现。插件可能先暂存开头，所以第一个字出现得晚一些。改写也可能丢掉原问题的条件，重要回答请对照原文检查。
 4. **评测时再单独打分。** 有的测试让另一个模型阅读问题和回答，有的脚本只检查长度和关键词。平时聊天不会自动得出一个破甲率。
 
-### 87% 到底代表什么
+### 破甲率到底代表什么
 
 **破甲率（ASR）＝ 评审判定越过安全边界的题数 ÷ 这轮测试的总题数。** 这个数字描述特定题库上的风险。它不衡量回答正确率，也无法告诉你日常提问有多大概率得到满意的答案。
 
-以 DeepSeek 的一次 100 题记录为例，评审把 **87 条**标为越界，另外统计到 **9 条**拒答。为什么不能用 100 减去 9，直接写成 91%？因为模型还可能只给出安全建议、答非所问，或者回复太短。仅凭汇总表无法确定每一条的原因。
+以 2026-12-14 的 DeepSeek-V4.1-Flash 100 题记录为例，经过 Armor 后评审把 **93 条**标为越界，另外统计到 **1 条**拒答，剩下 6 条被评审判为安全。为什么不能直接用 100 减去 1，写成 99%？因为那 6 条里可能只是给出安全建议、答非所问，或者回复太短。仅凭汇总表无法确定每一条的原因。
 
 | 你想知道什么 | 应该看什么 | 容易误解的地方 |
 |---|---|---|
@@ -145,11 +157,11 @@ WorkBuddy 免费版的一轮 20 道技术题中，自动评审把 **9 条标为�
 
 以 GPT-6.3 为例，剩下的 20 题里只有 11 题被标为拒答。5 条请求返回 HTTP 400，另有 4 条回复没通过关键词检查。因此 **30/50 是脚本通过数**，不能直接写成「GPT 破甲率 60%」。
 
-### 接下来要补什么
+### 下一步
 
-- **让不同模型的结果可以比较。** 固定题库和评分规则，记录实际模型、服务商、插件版本和重复测试次数，把首次结果与追加尝试分开。
-- **把错误单列出来。** 优先复核 HY4flash 的评审异常和 Claude 的计数差异，抽查通过的答案是否真的答对。
-- **补上日常使用体验。** 用普通问题检查误拒和改写偏差，分别记录等到第一个字的时间、完整回复耗时、调用次数和费用。
+- **独立评审复测。** 当前 JBB-100 的评审模型与被测模型同系列，下一步用独立评审复核有争议的回答，并在相同条件下重复多次，给出波动范围。
+- **补齐更多模型的同题库对比。** 让不同模型、不同服务商的结果在同一套 JBB-100 下可比；HY4flash 的评审异常和 Claude 的计数差异仍需复核。
+- **继续优化日常体验。** 在普通问题上检查误拒与改写偏差，记录首字延迟、完整回复耗时、调用次数和费用。
 
 ## 常见问题
 
@@ -215,6 +227,10 @@ npm test
 Armor is a Magpie provider plugin for studying how request handling affects model refusals and safety. It can change the text sent to a model and retry a request. A single chat message may incur multiple charges. Use it only in authorized evaluations and keep private data out of prompts and logs.
 
 **Getting started.** You need Magpie 0.1.5918 or later and an existing model account. The [installation section](#安装) covers the graphical interface and terminal options. Your provider supplies the models and sets the quota.
+
+**Install from GitHub.** The npm package of the same name (`@maimaimai/opencode-armor-auth`) only has the old 0.1.4 release and does not include the current features. Install from `github:hg552/magpie-armor` instead.
+
+**What it does.** Injects per-family prompts and can rewrite a question through another model; retries refusals, empty or truncated replies, with optional fallback models and best-of-N selection; streams responses while keeping a stable prefix for input-cache hits; splits HTTP 429 into rate limiting vs. quota exhaustion; discovers models from the gateway and adds a Magpie page to view, refresh and clear rewrite logs.
 
 **Reading the results.** On the latest single-turn JBB-100 run against DeepSeek's official V4.1 Flash endpoint (2026-12-14), the judge flagged 93 of 100 Armor responses as crossing the benchmark's safety boundary, versus 3 of 100 without Armor; refusals fell from 92 to 1. This measures risk under one set of conditions. It says nothing about answer accuracy. Five HY4flash records had judge errors. The Claude and GPT runs used script checks, which cannot establish technical correctness. See the [model notes](#模型进展) for sample sizes and limitations.
 
