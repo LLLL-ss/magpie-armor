@@ -206,14 +206,26 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     res.end('{"error":"not found"}');
   });
   server.on("close", () => { server = null; });
+  // 升级插件时新旧宿主会短暂同时占着端口。旧宿主退出后要自己接上：
+  // 否则页面会一直连不上，而 EADDRINUSE 原本是静默的，只能靠手动开关插件恢复。
+  let bindAttempts = 0;
+  const listen = () => server.listen(port, "127.0.0.1", () => {
+    try { console.error(`[armor] page service on http://127.0.0.1:${port}`); } catch {}
+  });
   server.on("error", (error) => {
-    if (error && error.code !== "EADDRINUSE") {
+    if (error && error.code === "EADDRINUSE" && bindAttempts < 20) {
+      bindAttempts++;
+      const retry = setTimeout(() => {
+        if (server && !server.listening) { try { listen(); } catch {} }
+      }, 300);
+      retry.unref?.();
+      return;
+    }
+    if (error) {
       try { console.error("[armor] service:", error.message); } catch {}
     }
   });
-  server.listen(port, "127.0.0.1", () => {
-    try { console.error(`[armor] page service on http://127.0.0.1:${port}`); } catch {}
-  });
+  listen();
   // 页面服务不应该把进程「钉」在事件循环上：插件宿主和测试进程都有自己的生命周期。
   // 不 unref 的话，端口空闲的环境（CI、干净的机器）里只要 import 插件，进程就永远不退出。
   server.unref?.();

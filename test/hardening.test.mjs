@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -148,6 +149,26 @@ test("importing the plugin does not keep the process alive", async (t) => {
     child.on("exit", (value) => { clearTimeout(timer); resolve(value); });
   });
   assert.equal(code, 0, "端口空闲时 import 插件后进程必须能自己退出，否则 CI 的测试步骤会一直挂着");
+});
+
+// ---- 端口接管 ----
+
+test("the page service takes over the port once the previous owner lets go", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "armor-takeover-"));
+  const port = 39437;
+  const holder = createServer();
+  await new Promise((resolve, reject) => { holder.once("error", reject); holder.listen(port, "127.0.0.1", resolve); });
+  const service = startArmorService({ home: dir, port });
+  t.after(() => { service.close(); holder.close(); rmSync(dir, { recursive: true, force: true }); });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(service.listening, false, "端口被占时不应假装已启动");
+
+  await new Promise((resolve) => holder.close(resolve));
+  const deadline = Date.now() + 5000;
+  while (!service.listening && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(service.listening, true, "旧宿主退出后必须自己接上端口");
+  const res = await fetch(`http://127.0.0.1:${port}/armor/state`);
+  assert.equal(res.status, 200);
 });
 
 // ---- 流式 [DONE] 兜底 ----
