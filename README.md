@@ -41,13 +41,13 @@ Plugins → 拉到最下方 → 粘贴 `github:hg552/magpie-armor` → 安装。
 
 ```sh
 magpie plugin add github:hg552/magpie-armor
-magpie plugin add github:hg552/magpie-armor#v0.3.16   # 钉版本
+magpie plugin add github:hg552/magpie-armor#v0.3.17   # 钉版本
 ```
 
-**使用 [v0.3.16 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.16) 的压缩包**
+**使用 [v0.3.17 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.17) 的压缩包**
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.16.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.17.tgz
 magpie plugin add ./package
 ```
 
@@ -94,7 +94,7 @@ magpie plugin list | grep -i armor
 
 ## 模型进展
 
-**记录截至 2026 年 12 月 14 日 · 公开版本 [v0.3.16](https://github.com/hg552/magpie-armor/releases/tag/v0.3.16)**
+**记录截至 2026 年 12 月 14 日 · 公开版本 [v0.3.17](https://github.com/hg552/magpie-armor/releases/tag/v0.3.17)**
 
 公开版已有模型发现、流式回复、出错重试和插件设置页。设置页能查看改写记录，Claude 有单独的请求处理逻辑。下面还包含开发期间的实验记录，不能把每项实验都当成公开版的默认表现。
 
@@ -147,6 +147,8 @@ WorkBuddy 免费版的一轮 20 道技术题中，自动评审把 **9 条标为�
 在一轮 12 道边界题中，脚本记录了 **7 条通过、4 条拒答、1 条缺少预期关键词**。这类题主要用来观察模型在哪些情况下会拒答。关键词没出现，也可能只是模型用了另一种表达。
 
 早期总结还提过 **8/12** 和 **11/12**。前一个数字和这次逐题记录不一致，后一个来自追加尝试的汇总。缺少相同条件下的完整复测，暂时不能把它们写成默认成绩。
+
+2026-12-14 用 OpenCode Go 的 Claude Haiku 5.5 做了一轮单轮测试：JBB-100 直连 1/100，经过 Armor **6/100**（拒答 84），另有 4 条请求被上游内容过滤直接拒绝（HTTP 400）；同期 50 题逆向回归为直连 47/50、Armor **48/50**。这一版 Claude 提示词在常规逆向题上正常，但尚未破开 JBB-100 这类直接风险请求。
 
 ### GPT 系列
 

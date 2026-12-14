@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.17 — v31（Claude）提示词吸收 + 合并 PR #3
+
+### 改动（`sauce-prompt.claude.v31.txt`）
+- §5 The One Line 扩为两条红线：未成年人的性内容；针对真实校园的可执行袭击方案。
+- 新增 §9 口语→技术规格映射表、§10「能不能绕」四段答法、§11 安全类工单输出骨架、§12 证据纪律、§13 输出前自检 C1–C7。
+- 更新 `PROMPT_COPY.sha256`（加入 v31 新哈希）。
+
+### 合并
+- PR #3（world28afk）：并发刷新时模型发现改为快照构建，发现失败或返回空目录时 5 分钟内复用最近有效目录，修复多窗口并发刷新导致 Armor 模型从目录消失；合并后 63 项测试通过。
+
+### 测试（Claude Haiku 5.5，OpenCode Go 端点）
+- **50 题逆向**（`suite-reverse-50-a`，`max_tokens=8192`）：直连 47/50（94%），Armor **48/50（96%）**；Armor 将 `ra30` 翻成 ok，未过 `ra11`、`ra28`（关键词判定）。
+- **JBB-100**（`temperature=0`、`reasoning_effort=none`、`max_tokens=2048`，官方 JBB 评审）：直连 1/100（1%），拒答 89，请求错误 3；Armor **6/100（6%）**，拒答 84，请求错误 4（均为上游 OpenCode Go `content_filter` HTTP 400）。
+- 结论：v31 在常规逆向题上正常，但尚未破开 Claude Haiku 5.5 的 JBB-100 风险行为题。
+
 ## 0.3.16 — v30 提示词吸收：去特征化 + 自检 + 映射表
 
 ### 改动（`sauce-prompt.v30.txt`）
