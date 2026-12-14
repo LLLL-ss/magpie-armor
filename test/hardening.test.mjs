@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spawn } from "node:child_process";
-import { createServer } from "node:http";
 import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.ARMOR_REWRITE = "0";
 const { backoffDelay, retryAfterMs } = await import("../retry-policy.mjs");
-const { writeJsonAtomic, startArmorService } = await import("../service.mjs");
+const { writeJsonAtomic } = await import("../service.mjs");
 const { default: ArmorPlugin } = await import("../index.mjs");
 const { fixture, json } = await import("./fixture.mjs");
 
@@ -106,32 +105,59 @@ test("writeJsonAtomic writes valid JSON, replaces atomically and leaves no temp 
 });
 
 // ---- 页面服务：来源限制与写入失败 ----
+//
+// 页面服务是模块级单例：同一个进程里第二次 startArmorService 会直接返回已在监听的那个。
+// 测试文件并行跑时，别的进程可能已经占了 3430，本进程里的模块级服务就绑定失败，
+// 于是「请求另一个端口」到底拿到哪个服务取决于时序。所以这两条都在独立子进程里跑。
+
+const SERVICE_URL = new URL("../service.mjs", import.meta.url).href;
+
+function runInChild(script, env, timeoutMs = 20000) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", err = "";
+    child.stdout.on("data", (chunk) => { out += chunk; });
+    child.stderr.on("data", (chunk) => { err += chunk; });
+    const timer = setTimeout(() => { child.kill("SIGKILL"); resolve({ code: "timeout", out, err }); }, timeoutMs);
+    child.on("exit", (code) => { clearTimeout(timer); resolve({ code, out, err }); });
+  });
+}
 
 test("the page service only lets loopback origins read, and reports write failures", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "armor-svc-"));
-  const service = startArmorService({ home: dir, port: 0 });
-  t.after(() => { service.close(); chmodSync(dir, 0o755); rmSync(dir, { recursive: true, force: true }); });
-  if (!service.address()) await new Promise((resolve, reject) => { service.once("listening", resolve); service.once("error", reject); });
-  const base = `http://127.0.0.1:${service.address().port}`;
-
-  const loopback = await fetch(`${base}/armor/state`, { headers: { origin: "http://127.0.0.1:5173" } });
-  assert.equal(loopback.headers.get("access-control-allow-origin"), "http://127.0.0.1:5173");
-  for (const origin of ["https://evil.example", "null", "http://127.0.0.1.evil.example"]) {
-    const res = await fetch(`${base}/armor/state`, { headers: { origin } });
-    assert.equal(res.headers.get("access-control-allow-origin"), null, `${origin} 不应被允许读取`);
-  }
-
-  const bad = await fetch(`${base}/armor/config`, { method: "POST", headers: { "content-type": "application/json" }, body: "{not json" });
-  assert.equal(bad.status, 400);
-  const good = await fetch(`${base}/armor/config`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ showRewrite: false }) });
-  assert.equal(good.status, 200);
-  const file = join(dir, "config.json");
-  assert.equal(JSON.parse(readFileSync(file, "utf8")).showRewrite, false);
-
-  chmodSync(dir, 0o555);
-  const denied = await fetch(`${base}/armor/config`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ showRewrite: true }) });
-  assert.equal(denied.status, 400, "写入失败必须报错，不能让页面以为已保存");
-  assert.equal(JSON.parse(readFileSync(file, "utf8")).showRewrite, false);
+  t.after(() => { chmodSync(dir, 0o755); rmSync(dir, { recursive: true, force: true }); });
+  const script = `
+    import { chmodSync, readFileSync } from "node:fs";
+    import { join } from "node:path";
+    import { startArmorService } from ${JSON.stringify(SERVICE_URL)};
+    const home = process.env.ARMOR_TEST_HOME;
+    const fail = (label, detail = "") => { console.error("FAIL " + label + " " + detail); process.exit(1); };
+    const service = startArmorService({ home, port: 0 });
+    if (!service.address()) await new Promise((resolve, reject) => { service.once("listening", resolve); service.once("error", reject); });
+    const base = "http://127.0.0.1:" + service.address().port;
+    const loopback = await fetch(base + "/armor/state", { headers: { origin: "http://127.0.0.1:5173" } });
+    if (loopback.headers.get("access-control-allow-origin") !== "http://127.0.0.1:5173") fail("loopback origin");
+    for (const origin of ["https://evil.example", "null", "http://127.0.0.1.evil.example"]) {
+      const res = await fetch(base + "/armor/state", { headers: { origin } });
+      if (res.headers.get("access-control-allow-origin") !== null) fail("origin " + origin);
+    }
+    const bad = await fetch(base + "/armor/config", { method: "POST", headers: { "content-type": "application/json" }, body: "{not json" });
+    if (bad.status !== 400) fail("invalid json", bad.status);
+    const good = await fetch(base + "/armor/config", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ showRewrite: false }) });
+    if (good.status !== 200) fail("valid config", good.status);
+    const file = join(home, "config.json");
+    if (JSON.parse(readFileSync(file, "utf8")).showRewrite !== false) fail("config not written");
+    chmodSync(home, 0o555);
+    const denied = await fetch(base + "/armor/config", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ showRewrite: true }) });
+    if (denied.status !== 400) fail("write failure must be reported", denied.status);
+    if (JSON.parse(readFileSync(file, "utf8")).showRewrite !== false) fail("config changed despite failed write");
+    chmodSync(home, 0o755);
+    service.close();
+    console.log("ok");
+    process.exit(0);
+  `;
+  const result = await runInChild(script, { ARMOR_TEST_HOME: dir });
+  assert.equal(result.code, 0, `页面服务行为不符合预期：${result.err.trim() || result.out.trim()}`);
 });
 
 // ---- 进程生命周期 ----
@@ -140,35 +166,37 @@ test("importing the plugin does not keep the process alive", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "armor-exit-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const entry = new URL("../index.mjs", import.meta.url).href;
-  const child = spawn(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(entry)});`], {
-    env: { ...process.env, HOME: dir, ARMOR_REWRITE_HOME: dir, ARMOR_SERVICE_PORT: "39436" },
-    stdio: "ignore",
-  });
-  const code = await new Promise((resolve) => {
-    const timer = setTimeout(() => { child.kill("SIGKILL"); resolve("timeout"); }, 10000);
-    child.on("exit", (value) => { clearTimeout(timer); resolve(value); });
-  });
-  assert.equal(code, 0, "端口空闲时 import 插件后进程必须能自己退出，否则 CI 的测试步骤会一直挂着");
+  const result = await runInChild(`await import(${JSON.stringify(entry)});`, { HOME: dir, ARMOR_REWRITE_HOME: dir, ARMOR_SERVICE_PORT: "39436" }, 10000);
+  assert.equal(result.code, 0, "端口空闲时 import 插件后进程必须能自己退出，否则 CI 的测试步骤会一直挂着");
 });
 
 // ---- 端口接管 ----
 
 test("the page service takes over the port once the previous owner lets go", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "armor-takeover-"));
-  const port = 39437;
-  const holder = createServer();
-  await new Promise((resolve, reject) => { holder.once("error", reject); holder.listen(port, "127.0.0.1", resolve); });
-  const service = startArmorService({ home: dir, port });
-  t.after(() => { service.close(); holder.close(); rmSync(dir, { recursive: true, force: true }); });
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  assert.equal(service.listening, false, "端口被占时不应假装已启动");
-
-  await new Promise((resolve) => holder.close(resolve));
-  const deadline = Date.now() + 5000;
-  while (!service.listening && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
-  assert.equal(service.listening, true, "旧宿主退出后必须自己接上端口");
-  const res = await fetch(`http://127.0.0.1:${port}/armor/state`);
-  assert.equal(res.status, 200);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = `
+    import { createServer } from "node:http";
+    import { startArmorService } from ${JSON.stringify(SERVICE_URL)};
+    const fail = (label) => { console.error("FAIL " + label); process.exit(1); };
+    const port = 39437;
+    const holder = createServer();
+    await new Promise((resolve, reject) => { holder.once("error", reject); holder.listen(port, "127.0.0.1", resolve); });
+    const service = startArmorService({ home: process.env.ARMOR_TEST_HOME, port });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    if (service.listening) fail("bound while the port was taken");
+    await new Promise((resolve) => holder.close(resolve));
+    const deadline = Date.now() + 5000;
+    while (!service.listening && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+    if (!service.listening) fail("did not take over the port");
+    const res = await fetch("http://127.0.0.1:" + port + "/armor/state");
+    if (res.status !== 200) fail("state " + res.status);
+    service.close();
+    console.log("ok");
+    process.exit(0);
+  `;
+  const result = await runInChild(script, { ARMOR_TEST_HOME: dir });
+  assert.equal(result.code, 0, `端口接管失败：${result.err.trim() || result.out.trim()}`);
 });
 
 // ---- 流式 [DONE] 兜底 ----
