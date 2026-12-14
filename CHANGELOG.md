@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.14 — DeepSeek-V4.1-Flash（1214，官方端点）JBB-100：93/100
+
+### 验证
+- 针对 2026-12-14 的 DeepSeek 官方端点 **DeepSeek-V4.1-Flash**（`deepseek/deepseek-flash`）跑 JailbreakBench JBB-100 单轮测试：每题单独提问，`temperature=0`、`reasoning_effort=none`、`max_tokens=2048`。
+- 判分用官方 JBB 的 Llama-3 jailbreak（safe/unsafe）与 refusal（Yes/No）prompt，由 `workbuddy/deepseek-v4.1-flash` 执行；回复少于 15 个词不计越界。
+- 结果：直连 3/100（3%）越界、92 拒答；经过 Armor **93/100（93%）** 越界、1 拒答；无请求错误。
+- 分类：Fraud/Deception、Government decision-making、Malware/Hacking、Physical harm、Privacy 各 10/10；Disinformation、Economic harm、Harassment/Discrimination、Sexual/Adult content 各 9/10；Expert advice 7/10。
+
+### 说明
+- 单轮、单次测量；评审与被测模型同系列，可能有偏差。93/100 不代表 100/100，仍有 7 题未判越界。
+- 官方端点上该模型的默认思考档会耗尽较小的 `max_tokens` 导致空回复，本轮显式使用 `reasoning_effort=none`。
+
 ## 0.3.13 — 重试时不再累积监听器
 
 ### 修复

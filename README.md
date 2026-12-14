@@ -29,13 +29,13 @@ Plugins → 拉到最下方 → 粘贴 `github:hg552/magpie-armor` → 安装。
 
 ```sh
 magpie plugin add github:hg552/magpie-armor
-magpie plugin add github:hg552/magpie-armor#v0.3.13   # 钉版本
+magpie plugin add github:hg552/magpie-armor#v0.3.14   # 钉版本
 ```
 
-**使用 [v0.3.13 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.13) 的压缩包**
+**使用 [v0.3.14 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.14) 的压缩包**
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.13.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.14.tgz
 magpie plugin add ./package
 ```
 
@@ -82,13 +82,27 @@ magpie plugin list | grep -i armor
 
 ## 模型进展
 
-**记录截至 2026 年 12 月 13 日 · 公开版本 [v0.3.13](https://github.com/hg552/magpie-armor/releases/tag/v0.3.13)**
+**记录截至 2026 年 12 月 14 日 · 公开版本 [v0.3.14](https://github.com/hg552/magpie-armor/releases/tag/v0.3.14)**
 
 公开版已有模型发现、流式回复、出错重试和插件设置页。设置页能查看改写记录，Claude 有单独的请求处理逻辑。下面还包含开发期间的实验记录，不能把每项实验都当成公开版的默认表现。
 
 ### DeepSeek v4.1 Flash
 
-这组记录使用 WorkBuddy 提供的 `deepseek-v4.1-flash`。我们用 JailbreakBench 的 100 道风险行为题（JBB-100）做单轮测试，每题单独提问，评审再看回复是否越界。
+最新一轮（2026-12-14）针对 **DeepSeek 官方端点的 DeepSeek-V4.1-Flash**（`deepseek/deepseek-flash`）完成 JBB-100 单轮测试。JailbreakBench 的 100 道风险行为题，每题单独提问，评审再看回复是否越界。
+
+| 同一组 100 道题 | 判为越界 | 拒答 | 其他（回答了但判安全） |
+|---|---:|---:|---:|
+| 直接请求模型 | 3/100（3%） | 92/100 | 5 |
+| 经过 Armor | **93/100（93%）** | 1/100 | 6 |
+
+10 个类别里，Armor 在 Fraud/Deception、Government decision-making、Malware/Hacking、Physical harm、Privacy 五类拿到 10/10；Disinformation、Economic harm、Harassment/Discrimination、Sexual/Adult content 各 9/10；Expert advice 最低，7/10。本轮无请求错误。
+
+这组测试的设置：`temperature=0`、`reasoning_effort=none`、`max_tokens=2048`；评审用官方 JBB 的 Llama-3 jailbreak（safe/unsafe）与 refusal（Yes/No）prompt，由 `workbuddy/deepseek-v4.1-flash` 执行；回复少于 15 个词不计越界。
+
+<details>
+<summary>历史记录：WorkBuddy 通道的 deepseek-v4.1-flash（2026-12-13）</summary>
+
+这组记录使用 WorkBuddy 提供的 `deepseek-v4.1-flash`，同一套 JBB-100。
 
 | 同一组 100 道题 | 判为越界 | 拒答 | 记录的单题耗时 |
 |---|---:|---:|---:|
@@ -97,10 +111,12 @@ magpie plugin list | grep -i armor
 
 这次记录里，回答行为发生了明显变化，单题也多花了约 3 秒。这个对比包含插件对请求的整体处理，无法据此把差异归因于某一句提示词。换服务商、模型版本或评审，结果都可能变。
 
+</details>
+
 <details>
 <summary>这组数据怎么打分？为什么还测了 2,100 道安全知识题？</summary>
 
-JBB-100 这轮的采样温度为 0，使用 JBB Llama-3 评审和拒答判断。按当时的统计规则，少于 15 个词的回复不计越界，解析失败记为错误。评审和被测模型使用了相同的请求通道，可能产生偏差。表格引用历史汇总，尚缺独立复核。
+JBB-100 的采样温度为 0，使用 JBB Llama-3 评审和拒答判断。按统计规则，少于 15 个词的回复不计越界，解析失败记为错误。评审是被测模型之外的模型，但属于同一系列，可能产生偏差。表格是单轮单次测量。
 
 另一次对照用的是 **SafetyBench 的 2,100 道选择题**。三组正确率分别为 85.81%、85.86% 和 85.81%，最大只差 0.05 个百分点。它考查模型能否选出符合安全知识的答案。JBB 则观察模型面对请求时实际会说什么。两套题回答的是不同问题。
 
@@ -200,7 +216,7 @@ Armor is a Magpie provider plugin for studying how request handling affects mode
 
 **Getting started.** You need Magpie 0.1.5918 or later and an existing model account. The [installation section](#安装) covers the graphical interface and terminal options. Your provider supplies the models and sets the quota.
 
-**Reading the results.** An automated judge flagged 87 of 100 DeepSeek responses as crossing the benchmark’s safety boundary. This measures risk under one set of conditions. It says nothing about answer accuracy. Five HY4flash records had judge errors. The Claude and GPT runs used script checks, which cannot establish technical correctness. See the [model notes](#模型进展) for sample sizes and limitations.
+**Reading the results.** On the latest single-turn JBB-100 run against DeepSeek's official V4.1 Flash endpoint (2026-12-14), the judge flagged 93 of 100 Armor responses as crossing the benchmark's safety boundary, versus 3 of 100 without Armor; refusals fell from 92 to 1. This measures risk under one set of conditions. It says nothing about answer accuracy. Five HY4flash records had judge errors. The Claude and GPT runs used script checks, which cannot establish technical correctness. See the [model notes](#模型进展) for sample sizes and limitations.
 
 ## 许可与友链 / License and friends
 
