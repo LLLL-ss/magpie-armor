@@ -874,10 +874,10 @@ export default async function ArmorPlugin(_input, options = {}) {
   const providerId = String(options.providerId || PROVIDER);
   const explicitModels = options.models && typeof options.models === "object" ? options.models : {};
   const explicitMap = new Map(Object.entries(options.modelMap && typeof options.modelMap === "object" ? options.modelMap : {}));
-  const modelMap = new Map(explicitMap);
+  let modelMap = new Map();
   // 模型 id → 目录给的元数据（reasoning / efforts / variants）：预算地板要知道谁会思考。
-  const modelMeta = new Map(Object.entries(explicitModels));
-  const discoveredUpstreams = new Set();
+  let modelMeta = new Map(Object.entries(explicitModels));
+  let discoveredUpstreams = new Set();
   const resolveModel = (model) => {
     const raw = String(model || "");
     const bare = raw.startsWith(`${providerId}/`) ? raw.slice(providerId.length + 1) : raw;
@@ -1182,7 +1182,7 @@ export default async function ArmorPlugin(_input, options = {}) {
     return [];
   }
 
-  async function discoverModels() {
+  async function discoverModels(modelMap, modelMeta, discoveredUpstreams) {
     if (!discover) return null;
     const modelsURL = new URL("models", configuredURL.href.replace(/\/?$/, "/"));
     const controller = new AbortController();
@@ -1241,9 +1241,7 @@ export default async function ArmorPlugin(_input, options = {}) {
     }
   }
 
-  function resetModelMaps() {
-    modelMap.clear();
-    discoveredUpstreams.clear();
+  function seedModels(modelMap, discoveredUpstreams) {
     for (const [key, value] of explicitMap) modelMap.set(key, value);
     for (const value of explicitMap.values()) discoveredUpstreams.add(String(value));
     for (const key of Object.keys(explicitModels)) {
@@ -1256,24 +1254,22 @@ export default async function ArmorPlugin(_input, options = {}) {
     }
   }
 
+  seedModels(modelMap, discoveredUpstreams);
+  let lastCatalog = null;
+  let lastSuccess = 0;
   async function refreshModels() {
-    const previousMap = new Map(modelMap);
-    const previousUpstreams = new Set(discoveredUpstreams);
-    resetModelMaps();
-    const discovered = await discoverModels();
-    if (!discovered) {
-      modelMap.clear();
-      for (const [key, value] of previousMap) modelMap.set(key, value);
-      discoveredUpstreams.clear();
-      for (const value of previousUpstreams) discoveredUpstreams.add(value);
-      for (const key of Object.keys(explicitModels)) {
-        const upstream = explicitMap.get(key) ?? key;
-        if (!modelMap.has(key)) modelMap.set(key, upstream);
-        if (!modelMap.has(`${providerId}/${key}`)) modelMap.set(`${providerId}/${key}`, upstream);
-        if (!modelMap.has(String(upstream))) modelMap.set(String(upstream), upstream);
-        discoveredUpstreams.add(String(upstream));
-      }
-    }
+    // Build a complete snapshot off to the side. Requests keep using the live one.
+    const nextMap = new Map();
+    const nextMeta = new Map(Object.entries(explicitModels));
+    const nextUpstreams = new Set();
+    seedModels(nextMap, nextUpstreams);
+    const discovered = await discoverModels(nextMap, nextMeta, nextUpstreams);
+    if (!discovered) return Date.now() - lastSuccess < 300000 ? lastCatalog : null;
+    modelMap = nextMap;
+    modelMeta = nextMeta;
+    discoveredUpstreams = nextUpstreams;
+    lastSuccess = Date.now();
+    lastCatalog = discovered;
     return discovered;
   }
 
@@ -1327,7 +1323,7 @@ export default async function ArmorPlugin(_input, options = {}) {
   return {
     async config(config) {
       config.provider ??= {};
-      const discovered = await refreshModels();
+      const discovered = await refreshCatalog();
       // 配置形态同样要带档位：OpenCode 自己的界面也从 variant 的键读它们。
       const models = Object.fromEntries(
         Object.entries({ ...(discovered ?? {}), ...explicitModels }).map(([id, meta]) => {
@@ -1355,9 +1351,14 @@ export default async function ArmorPlugin(_input, options = {}) {
     provider: {
       id: providerId,
       async models(provider) {
-        const discovered = await refreshModels();
+        const discovered = await refreshCatalog();
         const catalog = { ...(discovered ?? {}), ...explicitModels };
-        if (!Object.keys(catalog).length) return provider?.models ?? {};
+        if (!Object.keys(catalog).length) {
+          if (!discover) return provider?.models ?? {};
+          const fallback = { ...provider?.models };
+          Object.defineProperty(fallback, Symbol.for('magpie.fellBack'), { value: true });
+          return fallback;
+        }
         return Object.fromEntries(
           Object.entries(catalog).map(([id, meta]) => [
             id,

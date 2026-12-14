@@ -613,6 +613,49 @@ test("the adapter rebases only on a path boundary", async () => {
   assert.equal(seen[1], "http://b.example/v1/models");
 });
 
+test('two windows can use the same alias during a pending catalog refresh', async (t) => {
+  const upstream = 'codex/gpt-6.3-astra';
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const server = await fixture(t, json(503, {}), json(200, { data: [{ id: upstream }] }), async res => {
+    started.resolve();
+    await release.promise;
+    json(503, {})(res);
+  }, json(200, completion), json(200, completion));
+  const hook = await ArmorPlugin({}, { baseURL: server.baseURL, minCompletion: 20, maxAttempts: 1 });
+  assert.equal((await hook.provider.models({}))[Symbol.for('magpie.fellBack')], true);
+  await hook.config({});
+  const refresh = hook.provider.models({});
+  await started.promise;
+  try {
+    await Promise.all([1, 2].map(async () => {
+      const adapter = await hook.auth.loader(async () => ({ type: 'api', key: 'fixture' }));
+      const res = await adapter.fetch(adapter.baseURL + '/chat/completions', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...requestBody, model: 'armor/codex-gpt-6.3-astra' }),
+      });
+      assert.equal(res.status, 200);
+    }));
+    assert.deepEqual(server.requests.slice(3).map(r => JSON.parse(r.body).model), [upstream, upstream]);
+  } finally { release.resolve(); await refresh; }
+});
+
+test('concurrent catalog readers share discovery and retain the last good list on transient failures', async (t) => {
+  const upstream = 'codex/gpt-6.3-astra';
+  const alias = 'codex-gpt-6.3-astra';
+  const server = await fixture(t, json(200, { data: [{ id: upstream }] }), json(503, {}),
+    json(200, { data: [] }), json(200, { data: [{ id: 'next/model' }] }));
+  const hook = await ArmorPlugin({}, { baseURL: server.baseURL });
+  const config = {};
+  const [, a, b] = await Promise.all([hook.config(config), hook.provider.models({}), hook.provider.models({})]);
+  assert.equal(server.requests.length, 1);
+  assert.ok(config.provider.armor.models[alias]);
+  for (const models of [a, b, await hook.provider.models({}), await hook.provider.models({})]) {
+    assert.equal(models[alias]?.api.id, upstream);
+  }
+  assert.deepEqual(Object.keys(await hook.provider.models({})), ['next-model']);
+});
+
 test("the catalog's reasoning levels reach magpie as variants", async (t) => {
   const catalog = json(200, {
     data: [
