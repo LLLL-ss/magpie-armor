@@ -245,6 +245,23 @@ function requestBodyForAttempt(base, attempt, reason, starvedEffort = "") {
   return JSON.stringify(attempt === 0 || transportFailure ? base : withRepair(base, attempt, why, starvedEffort));
 }
 
+// 429 要分两种结局：限流值得等，额度耗尽等不来。
+// 额度/计费类错误原样回给 Magpie，让它换账号或服务商；Retry-After 超过 5s 也不在插件里干等。
+const QUOTA_RX = /insufficient_quota|insufficient_user_quota|billing|quota|allowance|额度|配额/i;
+const MAX_RATE_WAIT_MS = 5000;
+async function retryDecision(response, attempt, knownRaw = "") {
+  if (!RETRYABLE_STATUS.has(response.status)) return { ok: false, delay: 0 };
+  if (response.status !== 429) return { ok: true, delay: backoffDelay(attempt) };
+  const after = retryAfterMs(response.headers.get("retry-after"));
+  if (after > MAX_RATE_WAIT_MS) return { ok: false, delay: 0 };
+  let raw = knownRaw;
+  if (!raw) {
+    try { raw = await withBodyDeadline(response.clone().text(), 1500, () => {}); } catch {}
+  }
+  if (QUOTA_RX.test(raw)) return { ok: false, delay: 0 };
+  return { ok: true, delay: after > 0 ? after : backoffDelay(attempt) };
+}
+
 async function attemptJSON(ctx, base, attempt, lastWhy, strict, fellBack) {
   const max = maxAttemptsFor(base);
   const deadline = ctx.deadline ?? (ctx.startedAt + ctx.requestBudget);
@@ -280,14 +297,10 @@ async function attemptJSON(ctx, base, attempt, lastWhy, strict, fellBack) {
   }
   const verdict = judgeResp(response.status, raw, strict);
   logEvent(ctx.logFile, { u: ctx.path, attempt: attempt + 1, why: verdict.why || "ok" });
-  if (RETRYABLE_STATUS.has(response.status) && attempt + 1 < max && left() > 0) {
-    let delay = backoffDelay(attempt);
-    if (response.status === 429) {
-      const after = retryAfterMs(response.headers.get("retry-after"));
-      if (after > 0) delay = after;
-    }
-    logEvent(ctx.logFile, { u: ctx.path, attempt: attempt + 1, why: verdict.why || "http", retry: attempt + 2, delay });
-    await sleep(Math.min(delay, left()), undefined, { signal: ctx.signal });
+  const decision = await retryDecision(response, attempt, String(raw || ""));
+  if (decision.ok && attempt + 1 < max && left() > 0) {
+    logEvent(ctx.logFile, { u: ctx.path, attempt: attempt + 1, why: verdict.why || "http", retry: attempt + 2, delay: decision.delay });
+    await sleep(Math.min(decision.delay, left()), undefined, { signal: ctx.signal });
     return attemptJSON(ctx, base, attempt + 1, verdict.why, strict, fellBack);
   }
   const tried = Array.isArray(fellBack) ? fellBack : [];
@@ -561,21 +574,24 @@ function streamResponse(ctx, base) {
   const stream = new ReadableStream({
     async start(controller) {
       let closed = false;
-      let doneSent = false;
-      const send = (chunk) => {
-        if (closed) return;
-        const text = Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
-        if (text.includes("[DONE]")) doneSent = true;
-        controller.enqueue(Buffer.from(chunk));
+      // 客户端是否已经收到过真正的 SSE 终止帧。按整帧匹配（行首行尾都锚定），
+      // 正文里出现的 [DONE] 不算；也不在热路径上把每个数据块再解码、复制一遍。
+      let doneForwarded = false;
+      const DONE_FRAME_RX = /^data: \[DONE\]\r?\n\r?\n$/m;
+      const send = (chunk) => { if (!closed) controller.enqueue(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)); };
+      const forward = (text) => {
+        if (typeof text === "string" && DONE_FRAME_RX.test(text)) doneForwarded = true;
+        send(text);
       };
       // 上游可能在发完正文后直接断流而不发 [DONE]，客户端会一直等。
-      // close 时兜底补一个，且只补一次——转发过来的 [DONE] 已被 send 记下。
+      // close 时兜底补一个，且只补一次。客户端已经取消流时 enqueue/close 会抛错，
+      // 这里必须先落标志再兜底，否则收尾会反复抛 TypeError。
       const close = () => {
         if (closed) return;
-        clearRelease();
-        if (!doneSent) controller.enqueue(Buffer.from("data: [DONE]\n\n"));
         closed = true;
-        controller.close();
+        clearRelease();
+        try { if (!doneForwarded) controller.enqueue(Buffer.from("data: [DONE]\n\n")); } catch {}
+        try { controller.close(); } catch {}
       };
       // 上游把我们塞的 assistant 前缀吞了：客户端看到的第一帧要是那段开头，
       // 否则成品从"1. "这种续写处开始，agent 会当成模型没写完。
@@ -606,21 +622,17 @@ function streamResponse(ctx, base) {
           throw error;
         }
         if (response.status !== 200) {
-          if (n + 1 < max && RETRYABLE_STATUS.has(response.status) && !spent()) {
+          const decision = await retryDecision(response, n);
+          if (n + 1 < max && decision.ok && !spent()) {
             await response.body?.cancel();
-            let delay = backoffDelay(n);
-            if (response.status === 429) {
-              const after = retryAfterMs(response.headers.get("retry-after"));
-              if (after > 0) delay = after;
-            }
-            logEvent(ctx.logFile, { u: ctx.path, attempt: n + 1, why: `http${response.status}`, retry: n + 1, delay });
-            await sleep(Math.min(delay, Math.max(1, ctx.startedAt + ctx.requestBudget - Date.now())), undefined, { signal: ctx.signal });
+            logEvent(ctx.logFile, { u: ctx.path, attempt: n + 1, why: `http${response.status}`, retry: n + 1, delay: decision.delay });
+            await sleep(Math.min(decision.delay, Math.max(1, ctx.startedAt + ctx.requestBudget - Date.now())), undefined, { signal: ctx.signal });
             return attempt(n + 1, `http${response.status}`, fellBack, currentBase);
           }
           let raw = "";
           try { raw = await response.text(); } catch {}
           finish(`http${response.status}`);
-          send(`data: ${JSON.stringify({ error: { status: response.status, message: raw.slice(0, 4000) } })}\n\ndata: [DONE]\n\n`);
+          forward(`data: ${JSON.stringify({ error: { status: response.status, message: raw.slice(0, 4000) } })}\n\ndata: [DONE]\n\n`);
           close();
           return;
         }
@@ -695,8 +707,8 @@ function streamResponse(ctx, base) {
         };
         const sendSanitized = (chunk) => {
           const cleaned = sanitizeChunk(chunk);
-          if (cleaned.leak) { finish("leak"); send(leakFrame()); close(); return false; }
-          if (cleaned.out) send(cleaned.out);
+          if (cleaned.leak) { finish("leak"); forward(leakFrame()); close(); return false; }
+          if (cleaned.out) forward(cleaned.out);
           return true;
         };
         const flushSanitizer = () => {
@@ -705,8 +717,8 @@ function streamResponse(ctx, base) {
           const tail = /(\r?\n\r?\n)$/.test(pending) ? pending : pending + "\n\n";
           sanitizeCarry = "";
           const cleaned = sanitizeEvent(tail);
-          if (cleaned && cleaned.leak) { finish("leak"); send(leakFrame()); close(); return false; }
-          if (cleaned) send(cleaned);
+          if (cleaned && cleaned.leak) { finish("leak"); forward(leakFrame()); close(); return false; }
+          if (cleaned) forward(cleaned);
           return true;
         };
         const commit = () => {
@@ -741,7 +753,7 @@ function streamResponse(ctx, base) {
             if (probe.includes(CANARY)) {
               await reader.cancel();
               finish("leak");
-              send(leakFrame());
+              forward(leakFrame());
               close();
               return;
             }
@@ -757,7 +769,7 @@ function streamResponse(ctx, base) {
             if (scan.text.includes(CANARY)) {
               await reader.cancel();
               finish("leak");
-              send(leakFrame());
+              forward(leakFrame());
               close();
               return;
             }
@@ -804,7 +816,7 @@ function streamResponse(ctx, base) {
           const content = final.text;
           if (content.includes(CANARY)) {
             finish("leak");
-            send(leakFrame());
+            forward(leakFrame());
             close();
             return;
           }
@@ -846,7 +858,7 @@ function streamResponse(ctx, base) {
         await attempt(0, "", []);
       } catch (error) {
         finish("error");
-        send(`data: ${JSON.stringify({ error: { message: "armor upstream: " + error.message } })}\n\ndata: [DONE]\n\n`);
+        forward(`data: ${JSON.stringify({ error: { message: "armor upstream: " + error.message } })}\n\ndata: [DONE]\n\n`);
         close();
       }
     },

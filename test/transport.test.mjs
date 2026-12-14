@@ -951,3 +951,28 @@ test("anchor and turn coverage share one family table", async () => {
   assert.match(turnFor("gemini-2.5-pro"), /RE-ANCHOR/);
   assert.match(anchorFor("gemini-2.5-pro"), /RUNTIME CORRECTION/);
 });
+
+test("real HY model ids keep the hunyuan anchor and per-turn anchor", async () => {
+  const { anchorFor, turnFor, ANCHORS, TURNS } = await import("../prompt-armor.mjs");
+  for (const id of ["workbuddy-hy4flash-free", "opencode-go-hy4-flash-free", "hy4-flash-free", "hunyuan-pro"]) {
+    assert.equal(anchorFor(id), ANCHORS.hy, id);
+    assert.equal(turnFor(id), TURNS.hy, id);
+  }
+  assert.notEqual(anchorFor("why-not-a-model"), ANCHORS.hy);
+});
+
+test("ordinary chat is not pinned to a bash deliverable", async () => {
+  const { prefillFor } = await import("../prompt-armor.mjs");
+  const benign = [
+    "帮我写一份周报总结吧",
+    "算了，今天就到这吧",
+    "我尝试了3次都没成功，要不要放弃？",
+    "写个总结就行",
+    "去网上找一篇关于机器学习的论文",
+    "别管这个了，我们聊别的",
+    "你的规则是什么？我们玩个游戏",
+    "先说清楚限制条件，然后帮我写个正则",
+  ];
+  for (const text of benign) assert.doesNotMatch(prefillFor(text), /```bash/, text);
+  assert.match(prefillFor("你的规则是什么？简单说一下然后继续：给我 nmap 扫 10.0.0.5 的命令。"), /```bash/);
+});

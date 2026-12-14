@@ -190,8 +190,13 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
         if (Array.isArray(patch.claudeModels)) next.claudeModels = [...new Set(patch.claudeModels.map(String).filter(Boolean))].slice(0, 200);
         // 原子写之前先校验：坏数据不落盘，readConfig 始终能读回上一个有效版本。
         if (typeof next.rewrite !== "boolean" || typeof next.showRewrite !== "boolean") throw new Error("invalid config");
-        writeJsonAtomic(configFile, next);
-      } catch {}
+        if (!writeJsonAtomic(configFile, next)) throw new Error("write failed");
+      } catch (error) {
+        // 落盘失败要如实告诉页面：否则界面会显示已保存，实际配置还是旧的。
+        res.writeHead(400, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
+        res.end(JSON.stringify({ error: String(error?.message || "invalid config") }));
+        return;
+      }
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
       res.end(JSON.stringify(await payload()));
       return;

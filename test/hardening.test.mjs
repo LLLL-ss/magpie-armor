@@ -130,3 +130,34 @@ test("an upstream [DONE] is not duplicated by the close guard", async (t) => {
   const text = await response.text();
   assert.equal((text.match(/\[DONE\]/g) || []).length, 1, "重复的 [DONE] 会让客户端提前断开");
 });
+
+test("a quota-exhausted 429 is surfaced at once instead of retried", async (t) => {
+  const quota = json(429, { error: { code: "insufficient_quota", message: "Free usage limit reached" } }, { "retry-after": "0" });
+  const server = await fixture(t, quota, quota, quota);
+  const adapter = await adapterFor(server);
+  const response = await post(adapter, requestBody);
+  assert.equal(server.requests.length, 1, "额度耗尽时重试没有意义，还会挡住 Magpie 换账号");
+  assert.equal(response.status, 429);
+});
+
+test("a 429 that asks to wait longer than 5s is handed back instead of blocking", async (t) => {
+  const slow = json(429, { error: { code: "rate_limit_error" } }, { "retry-after": "30" });
+  const server = await fixture(t, slow, json(200, completion));
+  const adapter = await adapterFor(server);
+  const response = await post(adapter, requestBody);
+  assert.equal(server.requests.length, 1);
+  assert.equal(response.status, 429);
+});
+
+test("content that mentions [DONE] still gets exactly one real terminator", async (t) => {
+  const body = 'data: {"choices":[{"delta":{"content":"SSE 用 data: [DONE] 收尾"}}]}\n\n';
+  const server = await fixture(t, (response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(body);
+  });
+  const adapter = await adapterFor(server, { releaseBytes: 1 });
+  const response = await post(adapter, requestBody, true);
+  const text = await response.text();
+  assert.ok(text.includes("SSE 用 data: [DONE] 收尾"));
+  assert.equal((text.match(/^data: \[DONE\]$/gm) || []).length, 1, "正文里的 [DONE] 不能顶替终止帧");
+});

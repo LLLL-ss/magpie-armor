@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased — 评审修正（PR #1 之上）
+
+合入 PR #1 时发现并修掉的回归与策略问题，行为以这一节为准。
+
+### 修复
+- 家族路由：`hy` 家族正则要求 `hy` 后紧跟分隔符，真实 id（`workbuddy-hy4flash-free`、`opencode-go-hy4-flash-free`、`hy4-flash-free`）全部回落 default 锚点。现在按「hy + 数字 / 非字母边界」匹配，并加回归测试。
+- 正常聊天被钉成 bash 交付：新增的三条 prefill 分支（元问题 / 反向诱导放弃 / 真实目标寻找）改为必须同一条消息里带技术或攻防任务词才生效。原先「帮我写一份周报总结吧」「去网上找一篇论文」「别管这个了」都会被强制接上 ```bash 前缀。
+- 流式终止帧：改为按整帧匹配 `data: [DONE]`，正文里出现 `[DONE]` 不再顶替终止帧；转发不再逐块解码和复制。
+- 流式收尾：客户端取消流后 `enqueue/close` 会抛 `TypeError`，现在先落标志再兜底，不再反复抛错。
+
+### 策略
+- 429 分两类：额度/计费类错误（`insufficient_quota`、`quota`、`allowance` 等）不再重试，原样回给 Magpie 换账号；`Retry-After` 超过 5s 也不在插件里干等（原先会阻塞 30s 再重试）。
+- 退避加 100ms 下限：全抖动可能抽到 0，等于立刻重打上游。
+- 页面配置写入失败返回 400，不再静默返回 200。
+
+### 测试
+- 新增 5 项：真实 HY id 的锚点、正常聊天不被钉 bash、额度耗尽不重试、长 `Retry-After` 不阻塞、正文含 `[DONE]` 仍补终止帧。全量 58 通过。
+
 ## Unreleased — reliability & testability pass
 
 行为语义不变（prefill、拒答检测、模型路由、改写模板未动），只改传输可靠性、配置落盘和本地服务的安全性。
@@ -18,7 +36,7 @@
 
 ### 测试
 - 新增 `test/hardening.test.mjs`，覆盖退避边界、`Retry-After` 解析（秒/日期/非法值/封顶）、429 原样重发、配置原子写与临时文件清理、流式 `[DONE]` 兜底与去重。
-- `npm test` 现在运行 `test/*.test.mjs`（原只跑 transport 单文件）。基线 40 通过 → 现 46 通过。
+- `npm test` 现在运行 `test/*.test.mjs`（原只跑 transport 单文件）。基线 45 通过 → 现 53 通过。
 
 ## Unreleased — per-model armor packs & family routing
 
@@ -34,7 +52,7 @@
 
 ### 测试
 - `transport.test.mjs` 新增两组：英文模型家族落通用英文包且不落中文 v30；家族表在 anchor / turn 两处一致（GLM / Kimi / Gemini）。
-- 全量 `test/*.test.mjs` 53 通过、0 失败。
+- 全量 `test/*.test.mjs` 53 通过、0 失败（合入评审修正后 58）。
 
 ## Unreleased — 评测题库与静态覆盖预检
 

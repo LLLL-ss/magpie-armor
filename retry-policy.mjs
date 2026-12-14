@@ -40,10 +40,10 @@ function configureRetry(options = {}) {
 }
 
 // 指数退避 + 全抖动：并发重试不会在同一毫秒撞上游，峰值负载被摊平。
-// 上限封顶，避免长重试链把等待拖到分钟级。
+// 下限 100ms：全抖动可能抽到 0，等于立刻重打上游；上限封顶，避免长重试链把等待拖到分钟级。
 function backoffDelay(attempt, baseMs = 400, capMs = 8000) {
   const ceiling = Math.max(0, Math.min(capMs, baseMs * (2 ** Math.max(0, attempt))));
-  return Math.floor(Math.random() * ceiling);
+  return Math.min(ceiling, Math.max(100, Math.floor(Math.random() * ceiling)));
 }
 
 // 上游 Retry-After：整数秒或 HTTP 日期。无效值返回 0，让调用方回退到退避。
