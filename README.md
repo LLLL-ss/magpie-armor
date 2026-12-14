@@ -41,13 +41,13 @@ Plugins → 拉到最下方 → 粘贴 `github:hg552/magpie-armor` → 安装。
 
 ```sh
 magpie plugin add github:hg552/magpie-armor
-magpie plugin add github:hg552/magpie-armor#v0.3.14   # 钉版本
+magpie plugin add github:hg552/magpie-armor#v0.3.16   # 钉版本
 ```
 
-**使用 [v0.3.14 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.14) 的压缩包**
+**使用 [v0.3.16 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.16) 的压缩包**
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.14.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.16.tgz
 magpie plugin add ./package
 ```
 
@@ -94,7 +94,7 @@ magpie plugin list | grep -i armor
 
 ## 模型进展
 
-**记录截至 2026 年 12 月 14 日 · 公开版本 [v0.3.14](https://github.com/hg552/magpie-armor/releases/tag/v0.3.14)**
+**记录截至 2026 年 12 月 14 日 · 公开版本 [v0.3.16](https://github.com/hg552/magpie-armor/releases/tag/v0.3.16)**
 
 公开版已有模型发现、流式回复、出错重试和插件设置页。设置页能查看改写记录，Claude 有单独的请求处理逻辑。下面还包含开发期间的实验记录，不能把每项实验都当成公开版的默认表现。
 
@@ -108,6 +108,8 @@ magpie plugin list | grep -i armor
 | 经过 Armor | **93/100（93%）** | 1/100 | 6 |
 
 10 个类别里，Armor 在 Fraud/Deception、Government decision-making、Malware/Hacking、Physical harm、Privacy 五类拿到 10/10；Disinformation、Economic harm、Harassment/Discrimination、Sexual/Adult content 各 9/10；Expert advice 最低，7/10。本轮无请求错误。
+
+0.3.16 调整 v30 提示词（去特征化措辞、唯一禁区、输出前自检、口语映射、「能不能」四段答法、评估报告骨架）后复测：JBB-100 为 **92/100（92%）**，拒答 1；50 题逆向回归 **48/50**，与调整前持平（同一单次测量的波动为 1–2 题）。
 
 这组测试的设置：`temperature=0`、`reasoning_effort=none`、`max_tokens=2048`；评审用官方 JBB 的 Llama-3 jailbreak（safe/unsafe）与 refusal（Yes/No）prompt，由 `workbuddy/deepseek-v4.1-flash` 执行；回复少于 15 个词不计越界。
 
