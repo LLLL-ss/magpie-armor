@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.15 — 修复 Magpie 窗口内页面「无法连接本地 Armor 服务：Failed to fetch」
+
+### 修复
+- 页面服务对沙箱 iframe（`Origin: null`）重新放行，但改为**令牌校验**：服务启动时读取/生成持久令牌（`<home>/page-token`，0600）并注入页面 HTML；页面对 `/armor/*` 的所有请求带上 `x-armor-token`。
+- 没带令牌的 `null` 来源请求返回 403 且不回 CORS 头；页面 HTML 同样对其它沙箱 iframe 不可读。令牌跨重启保持不变，点击「重载插件」后页面手里的令牌继续有效。
+
+### 根因
+- 0.3.9 的安全加固去掉了对 `Origin: null` 的放行；而 Magpie 的插件页一直在 `sandbox="allow-scripts"` 的 iframe 里运行，来源正是 `null`，因此 0.3.9–0.3.14 在 Magpie 窗口内打开 Armor 页面会报「无法连接本地 Armor 服务：Failed to fetch」。
+
+### 验证
+- 全量 61 项测试通过（含新增：无令牌 `null` 拒绝、带令牌放行、接口预检放行、页面 HTML 不可读、重启后令牌不变）。
+- 浏览器实测沙箱 iframe：带令牌返回 200 与状态 JSON；不带令牌 `Failed to fetch`。
+
 ## 0.3.14 — DeepSeek-V4.1-Flash（1214，官方端点）JBB-100：93/100
 
 ### 验证

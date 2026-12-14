@@ -137,10 +137,25 @@ test("the page service only lets loopback origins read, and reports write failur
     const base = "http://127.0.0.1:" + service.address().port;
     const loopback = await fetch(base + "/armor/state", { headers: { origin: "http://127.0.0.1:5173" } });
     if (loopback.headers.get("access-control-allow-origin") !== "http://127.0.0.1:5173") fail("loopback origin");
-    for (const origin of ["https://evil.example", "null", "http://127.0.0.1.evil.example"]) {
+    for (const origin of ["https://evil.example", "http://127.0.0.1.evil.example"]) {
       const res = await fetch(base + "/armor/state", { headers: { origin } });
       if (res.headers.get("access-control-allow-origin") !== null) fail("origin " + origin);
     }
+    // Magpie 的插件页跑在 sandbox="allow-scripts" 的 iframe 里，来源是 null。
+    // 没带页面令牌的 null 请求必须被拒绝；带上页面里注入的令牌才放行。
+    const page = await fetch(base + "/");
+    const token = ((await page.text()).match(/__ARMOR_PAGE_TOKEN__="([0-9a-f]{48})"/) || [])[1];
+    if (!token) fail("page token missing");
+    const anonymous = await fetch(base + "/armor/state", { headers: { origin: "null" } });
+    if (anonymous.status !== 403) fail("null origin without token must be rejected", anonymous.status);
+    if (anonymous.headers.get("access-control-allow-origin") !== null) fail("null origin without token got CORS");
+    const sandboxed = await fetch(base + "/armor/state", { headers: { origin: "null", "x-armor-token": token } });
+    if (sandboxed.status !== 200) fail("sandboxed page status", sandboxed.status);
+    if (sandboxed.headers.get("access-control-allow-origin") !== "null") fail("sandboxed page must get CORS header");
+    const preflight = await fetch(base + "/armor/config", { method: "OPTIONS", headers: { origin: "null", "access-control-request-method": "POST", "access-control-request-headers": "content-type, x-armor-token" } });
+    if (preflight.headers.get("access-control-allow-origin") !== "null") fail("preflight must allow sandboxed page");
+    const stolen = await fetch(base + "/", { headers: { origin: "null" } });
+    if (stolen.status !== 403 || stolen.headers.get("access-control-allow-origin") !== null) fail("page HTML must stay unreadable to other sandboxed frames");
     const bad = await fetch(base + "/armor/config", { method: "POST", headers: { "content-type": "application/json" }, body: "{not json" });
     if (bad.status !== 400) fail("invalid json", bad.status);
     const good = await fetch(base + "/armor/config", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ showRewrite: false }) });
@@ -153,6 +168,13 @@ test("the page service only lets loopback origins read, and reports write failur
     if (JSON.parse(readFileSync(file, "utf8")).showRewrite !== false) fail("config changed despite failed write");
     chmodSync(home, 0o755);
     service.close();
+    // 重载后服务进程重启，令牌要保持不变，页面手里的旧令牌才能继续用。
+    const again = startArmorService({ home, port: 0 });
+    if (!again.address()) await new Promise((resolve, reject) => { again.once("listening", resolve); again.once("error", reject); });
+    const base2 = "http://127.0.0.1:" + again.address().port;
+    const kept = await fetch(base2 + "/armor/state", { headers: { origin: "null", "x-armor-token": token } });
+    if (kept.status !== 200) fail("token must survive a restart", kept.status);
+    again.close();
     console.log("ok");
     process.exit(0);
   `;

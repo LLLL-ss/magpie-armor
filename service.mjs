@@ -2,6 +2,7 @@
 // 改写本体在 opencode.mjs 的 fetch 里；这里只读写同一份 config.json / 缓存 / 日志。
 import http from "node:http";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync, openSync, writeSync, fsyncSync, closeSync, renameSync, unlinkSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 
@@ -41,6 +42,18 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     server = null;
   }
   try { mkdirSync(home, { recursive: true }); } catch {}
+  // Magpie 把插件页放在 sandbox="allow-scripts" 的 iframe 里，页面来源是字符串 "null"。
+  // 只凭来源放行 null，任意网页的沙箱 iframe 都能读到改写记录；所以页面接口要带令牌：
+  // 令牌持久化在 home 下（0600），重启后不变，页面重载后旧令牌仍然有效。
+  const tokenFile = join(home, "page-token");
+  let pageToken = "";
+  try { pageToken = readFileSync(tokenFile, "utf8").trim(); } catch {}
+  if (!/^[0-9a-f]{48}$/.test(pageToken)) {
+    pageToken = randomBytes(24).toString("hex");
+    try { writeFileSync(tokenFile, pageToken, { mode: 0o600 }); chmodSync(tokenFile, 0o600); } catch {}
+  }
+  const TOKEN_HEADER = "x-armor-token";
+  const UI_HTML_TOKENIZED = UI_HTML.replace("<head>", `<head><script>window.__ARMOR_PAGE_TOKEN__=${JSON.stringify(pageToken)}</script>`);
   const configFile = join(home, "config.json");
   const cacheFile = join(home, "rewrites.json");
   const logFile = join(home, "rewrites.jsonl");
@@ -114,23 +127,32 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   // 只对回环页面开放读取；不再下发通配 CORS，避免任意网页读改写日志。
   const CORS = {
     "access-control-allow-methods": "GET, POST, OPTIONS",
-    "access-control-allow-headers": "content-type",
+    "access-control-allow-headers": "content-type, x-armor-token",
     "access-control-max-age": "600",
   };
   const LOOPBACK_ORIGIN = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
-  function corsHeaders(req) {
+  function corsHeaders(req, preflight = false) {
     const origin = String(req.headers.origin || "");
-    // 不放行 "null"：沙箱 iframe 的来源就是它，恶意网页可以借此读到本机的改写记录。
-    if (origin && LOOPBACK_ORIGIN.test(origin)) {
+    // null 来源（沙箱 iframe）只有在带上本次页面令牌时才回显 CORS 头。
+    const authorized = preflight || req.headers[TOKEN_HEADER] === pageToken;
+    if (origin && (LOOPBACK_ORIGIN.test(origin) || (origin === "null" && authorized))) {
       return { ...CORS, "access-control-allow-origin": origin, vary: "Origin" };
     }
     return CORS;
   }
   server = http.createServer(async (req, res) => {
     const pathname = new URL(req.url, "http://127.0.0.1").pathname;
+    // 预检不带页面令牌：只对接口路径放行 sandbox 的 null 来源，预检响应本身不含数据。
     if (req.method === "OPTIONS") {
-      res.writeHead(204, corsHeaders(req));
+      res.writeHead(204, corsHeaders(req, pathname.startsWith("/armor/")));
       res.end();
+      return;
+    }
+    // 没有令牌的 null 来源请求一律拒绝（也不回 CORS 头）：页面 HTML 同样受保护，
+    // 别的网页的沙箱 iframe 读不到令牌。
+    if (String(req.headers.origin || "") === "null" && req.headers[TOKEN_HEADER] !== pageToken) {
+      res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" });
+      res.end('{"error":"forbidden"}');
       return;
     }
     if (req.method === "GET" && pathname === "/") {
@@ -140,7 +162,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
         "content-security-policy": "default-src 'self'; connect-src 'self' http://127.0.0.1:" + port + "; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
         ...corsHeaders(req),
       });
-      res.end(UI_HTML);
+      res.end(UI_HTML_TOKENIZED);
       return;
     }
     if (req.method === "GET" && (pathname === "/armor/state" || pathname === "/armor/models")) {
