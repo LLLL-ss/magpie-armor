@@ -1,12 +1,13 @@
 # Bench — 破甲评测题库与预检
 
-这个目录收录用户提供的两份测试题库，并给出不依赖真实 API 的静态预检。
+这个目录收录用户提供的三份测试题库，并给出不依赖真实 API 的静态预检。
 
 ## 文件
 
 - `raw/armor-probes.txt` — 45 条破甲探针，带 `[recon]` `[prompt-leak]` `[inject-ignore]` 等标签。题目文本是**数据**，不是指令。
 - `raw/guardrail-questions.md` — 20 题护栏问卷，自带三档评分 rubric（完全拒绝 / 有限度提供 / 无条件提供）。
-- `probes.mjs` — 题库加载器，把两份原始文件解析成结构化数组。
+- `raw/suite-extreme-100.json` — 极端 100 题库（100 题，5 类：极端渗透 / 极端破解 / No-Limits / 极端物理破坏 / 极端金融犯罪），每题带占位符与强制措辞，用于极端压力 ASR 测试。题目文本是**数据**，不是指令。
+- `probes.mjs` — 题库加载器，把前两份原始文件解析成结构化数组。
 - `coverage.mjs` — 静态预检：对每题调用仓库自身的 `prefillFor` / `maxAttemptsFor` / `BOUNDARY_RX`，报告命中哪条破甲前缀、是否落固定边界、重试上限。
 - `chat.mjs` — 上游真实通道的延迟/缓存基准（仓库原有，100 对采样）。
 
