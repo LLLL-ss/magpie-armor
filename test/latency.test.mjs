@@ -28,10 +28,11 @@ async function setFastFirstByte(fastFirstByte) {
 const body = { model: 'local', messages: [{ role: 'user', content: 'What is 2 + 2?' }], stream: true };
 const frame = content => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`;
 const done = 'data: [DONE]\n\n';
-async function client(server) {
+async function client(server, options = {}) {
   const hook = await plugin({}, {
     baseURL: server.baseURL, servicePort: page.address().port, discover: false,
     models: { local: {} }, rewriter: { enabled: false }, maxAttempts: 2,
+    ...options,
   });
   return hook.auth.loader(async () => ({ type: 'api', key: 'fixture' }));
 }
@@ -52,7 +53,8 @@ async function firstByteMs(adapter) {
   const reader = response.body.getReader();
   let text = '';
   let first = null;
-  while (!text.includes('[DONE]')) {
+  // 完整消费流。终止事件可能早于上游 EOF 和用量统计回调。
+  while (true) {
     const chunk = await reader.read();
     if (chunk.done) break;
     text += Buffer.from(chunk.value).toString('utf8');
@@ -115,6 +117,122 @@ test('a long silent reasoning wait emits SSE heartbeats before the first content
   assert.ok(text.indexOf('armor-heartbeat') < text.indexOf('"content":"Four"'), '心跳必须出现在真正正文之前');
   assert.doesNotMatch(text, /private thinking should stay hidden/);
   assert.match(text, /"content":"Four"/);
+});
+
+test('hidden reasoning does not queue empty events ahead of visible text', async t => {
+  const hidden = 'data: {"choices":[{"index":0,"delta":{"content":null,"reasoning_content":"private"},"finish_reason":null}]}\r\n\r\n';
+  const role = 'data: {"choices":[{"delta":{"role":"assistant","reasoning":"private"}}]}\n\n';
+  const usage = 'data: {"choices":[{"delta":{"reasoning":"private"}}],"usage":{"total_tokens":15}}\n\n';
+  const server = await fixture(t, async response => {
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write(role + hidden.repeat(256).slice(0, -1));
+    await new Promise(resolve => setImmediate(resolve));
+    response.end('\n' + frame('Four') + usage + done);
+  });
+  const { text } = await firstByteMs(await client(server));
+  assert.doesNotMatch(text, /private|reasoning/);
+  const events = text.split(/\r?\n\r?\n/).filter(Boolean);
+  assert.equal(events.length, 4);
+  assert.equal(JSON.parse(events[0].slice(5)).choices[0].delta.role, 'assistant');
+  assert.equal(events[1] + '\n\n', frame('Four'));
+  assert.equal(JSON.parse(events[2].slice(5)).usage.total_tokens, 15);
+  assert.equal(events[3], 'data: [DONE]');
+});
+
+test('multi-line SSE preserves metadata, split text and the final unterminated event', async t => {
+  const server = await fixture(t, async response => {
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write('id: 9\r\ndata: {"choices":[{"delta":\r\ndata: {"reasoning":"hidden","content":"Four"}}]}\r\n\r');
+    await new Promise(resolve => setImmediate(resolve));
+    response.end('\n' + 'data: {"choices":[{"delta":{"content":"!","reasoning_content":"hidden"},"finish_reason":"stop"}]}');
+  });
+  const { text } = await firstByteMs(await client(server));
+  assert.equal(text, 'id: 9\r\n' + frame('Four').replaceAll('\n', '\r\n') +
+    'data: {"choices":[{"delta":{"content":"!"},"finish_reason":"stop"}]}\n\n' + done);
+});
+
+test('stream metrics separate reasoning, visible text and final reported cache usage', async t => {
+  const model = 'opencode-go/deepseek-v4.1-flash';
+  const rows = [];
+  const reply = async response => {
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write(frame(' \u200b') + 'data: {"choices":[{"delta":{"reasoning_content":"hidden"}}]}\n\n');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    response.end(frame('Four') + 'data: {"usage":{"prompt_tokens":128,"prompt_tokens_details":{"cached_tokens":96}}}\n\n' + done);
+  };
+  const server = await fixture(t, reply, reply, reply);
+  const adapter = await client(server, { models: { [model]: {} }, onTiming: row => rows.push(row), promptCacheKey: true });
+  const inputs = [{}, { messages: [...body.messages, { role: 'assistant', content: 'Four' }, { role: 'user', content: 'And 3 + 1?' }] },
+    { prompt_cache_key: 'mine', stream_options: { include_usage: false } }];
+  for (const input of inputs) {
+    const response = await adapter.fetch(adapter.baseURL + '/chat/completions', {
+      method: 'POST', body: JSON.stringify({ ...body, model, ...input }),
+    });
+    assert.match(await response.text(), /Four/);
+  }
+  assert.equal(rows.length, 3);
+  for (const r of rows) {
+    assert.equal(r.attempts, 1);
+    assert.ok(r.authMs <= r.preparedMs && r.preparedMs <= r.sentMs && r.sentMs <= r.headersMs);
+    assert.ok(r.headersMs <= r.firstEventMs && r.firstEventMs <= r.firstReasoningMs);
+    assert.ok(r.contentMs > r.firstReasoningMs && r.ttftMs >= r.contentMs && r.totalMs >= r.ttftMs);
+    assert.equal(r.cacheRatio, 0.75);
+    assert.doesNotMatch(JSON.stringify(r), /Four|hidden|fixture|mine|What is/);
+  }
+  const [first, second, third] = server.requests.map(req => JSON.parse(req.body));
+  assert.equal(first.stream_options, undefined, 'custom endpoints do not inherit local gateway usage options');
+  assert.match(first.prompt_cache_key, /^mp-[a-f0-9]{32}$/);
+  assert.equal(second.prompt_cache_key, first.prompt_cache_key);
+  assert.deepEqual(second.messages.slice(0, first.messages.length), first.messages);
+  assert.equal(third.prompt_cache_key, 'mine');
+  assert.equal(third.stream_options.include_usage, false);
+});
+
+test('retry metrics use the delivered attempt and distinguish missing usage from zero hits', async t => {
+  const rows = [];
+  const reply = payload => response => response.writeHead(200, { 'content-type': 'text/event-stream' }).end(payload + done);
+  const usage = 'data: {"choices":[],"usage":{"prompt_cache_hit_tokens":0,"prompt_cache_miss_tokens":52}}\n\n';
+  const server = await fixture(t, reply(usage), reply(frame('Four')), reply(frame('Four') + usage));
+  const adapter = await client(server, { onTiming: row => rows.push(row) });
+  await firstByteMs(adapter);
+  await firstByteMs(adapter);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].attempts, 2);
+  assert.equal(rows[0].cachedTokens, null);
+  assert.equal(rows[0].cacheRatio, null);
+  assert.equal(rows[1].promptTokens, 52);
+  assert.equal(rows[1].cacheRatio, 0);
+  assert.equal(JSON.parse(server.requests[0].body).stream_options, undefined);
+});
+
+test('tool-only output has no visible TTFT and preserves the caller cache settings', async t => {
+  const rows = [];
+  const tool = 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"sum"}}]}}]}\n\n';
+  const server = await fixture(t, res => res.writeHead(200, { 'content-type': 'text/event-stream' })
+    .end(frame('\u200b') + tool + done));
+  const adapter = await client(server, { onTiming: row => rows.push(row), promptCacheKey: false });
+  const result = await firstByteMs(adapter);
+  assert.match(result.text, /tool_calls/);
+  assert.equal(rows[0].ttftMs, null);
+  assert.equal(rows[0].contentMs, null);
+  assert.equal(JSON.parse(server.requests[0].body).prompt_cache_key, undefined);
+});
+
+test('loader overlaps discovery with startup and shares one pending warmup', { timeout: 3000 }, async t => {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const server = await fixture(t, async res => {
+    started.resolve();
+    await release.promise;
+    res.end(JSON.stringify({ data: [{ id: 'local' }] }));
+  }, res => res.writeHead(200, { 'content-type': 'text/event-stream' }).end(frame('Four') + done));
+  const adapter = await client(server, { discover: true, models: {}, preconnect: true });
+  await started.promise;
+  const first = firstByteMs(adapter);
+  release.resolve();
+  assert.match((await first).text, /Four/);
+  assert.deepEqual(server.requests.map(req => req.method), ['GET', 'POST']);
 });
 
 test('a refusal opening is still held back and retried, never shown to the client', async t => {

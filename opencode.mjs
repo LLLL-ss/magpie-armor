@@ -487,55 +487,126 @@ async function runAgent(ctx, base) {
   return step();
 }
 
-// SSE 事件扫描：一个事件可以由多行 data: 组成，必须在空行处把 data 行用换行拼起来再解析一次；
-// 并且只解析新到的字节（增量），否则未提交的流会被整段重复解析——1 MiB 分 1 KiB 到达就是 O(n²)。
-function sseReader() {
+// 时间均相对插件收到请求的时刻。丢弃的尝试不计为首字，重试等待仍计入总耗时。
+function streamTiming(start, authEnd, model, report) {
+  const elapsed = () => Math.round((performance.now() - start) * 1000) / 1000;
+  const row = { event: "stream_timing", model, authMs: Math.round((authEnd - start) * 1000) / 1000, attempts: 0 };
+  let current;
+  let finished = false;
+  return {
+    begin(upstream) {
+      const sentMs = elapsed();
+      row.preparedMs ??= sentMs;
+      row.attempts++;
+      current = { upstream, sentMs, headersMs: null, firstEventMs: null, firstReasoningMs: null,
+        contentMs: null, ttftMs: null, promptTokens: null, cachedTokens: null };
+    },
+    headers() { current.headersMs = elapsed(); },
+    event(obj) {
+      current.firstEventMs ??= elapsed();
+      const usage = obj?.usage;
+      if (!usage) return;
+      const tokens = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
+      const hit = tokens(usage.prompt_cache_hit_tokens) ?? tokens(usage.prompt_tokens_details?.cached_tokens)
+        ?? tokens(usage.opencode?.tokens?.cache_read);
+      const miss = tokens(usage.prompt_cache_miss_tokens);
+      current.promptTokens = tokens(usage.prompt_tokens) ?? (hit != null && miss != null ? hit + miss : current.promptTokens);
+      current.cachedTokens = hit ?? current.cachedTokens;
+    },
+    reasoning() { current.firstReasoningMs ??= elapsed(); },
+    content(value) {
+      if (current.contentMs == null && /[^\s\u200b-\u200f\u2060\ufeff]/u.test(value)) current.contentMs = elapsed();
+    },
+    forwarded() {
+      if (current.contentMs != null) current.ttftMs ??= elapsed();
+    },
+    end(outcome) {
+      if (finished) return;
+      finished = true;
+      const { promptTokens, cachedTokens } = current ?? {};
+      const cacheRatio = promptTokens > 0 && cachedTokens != null && cachedTokens <= promptTokens ? cachedTokens / promptTokens : null;
+      const result = { ...row, ...current, cacheRatio, outcome, totalMs: elapsed() };
+      try { Promise.resolve(report(result)).catch(() => {}); } catch { /* 指标接收端不能影响流。 */ }
+    },
+  };
+}
+
+// 只解析一次 SSE。正文到达前就清理每个事件，避免在首字前回放整段推理流。
+function sseReader(scrubStreamText, timing) {
   let rest = "";
-  let pending = [];
   let text = "";
   let tool = false;
-  const absorb = (payload) => {
-    try {
-      const parsed = JSON.parse(payload);
-      const choices = Array.isArray(parsed.choices) ? parsed.choices : [];
-      // n>1 时正文可能只落在第二个 choice 里，只看 choices[0] 会把有效回答判成空。
-      for (const choice of choices) {
-        const delta = (choice && (choice.delta || choice.message)) || {};
-        if (typeof delta.content === "string") text += delta.content;
-        else if (Array.isArray(delta.content)) for (const part of delta.content) if (part && typeof part.text === "string") text += part.text;
-        // 空数组不算“有工具调用”：{tool_calls: []} 是角色帧，不是输出。
-        if (Array.isArray(delta.tool_calls) ? delta.tool_calls.length > 0 : Boolean(delta.tool_calls)) tool = true;
-        if (delta.function_call && (delta.function_call.name || delta.function_call.arguments)) tool = true;
-        if (choice && choice.message && Array.isArray(choice.message.tool_calls) && choice.message.tool_calls.length) tool = true;
+  let leak = false;
+  const clean = (event, scan) => {
+    const single = /^data: *([^\r\n]*)\r?\n\r?\n$/.exec(event);
+    const payload = single ? single[1] : [...event.matchAll(/^data: ?([^\r\n]*)/gm)].map(m => m[1]).join("\n");
+    if (!payload || payload.trim() === "[DONE]") return event;
+    let obj;
+    try { obj = JSON.parse(payload); } catch { return event; }
+    timing?.event(obj);
+    if (!Array.isArray(obj?.choices)) return event;
+    let changed = false;
+    for (const choice of obj.choices) {
+      const delta = choice?.delta ?? choice?.message;
+      if (!delta || typeof delta !== "object") continue;
+      if (scan) {
+        if (Array.isArray(delta.tool_calls) ? delta.tool_calls.length : delta.tool_calls) tool = true;
+        if (delta.function_call?.name || delta.function_call?.arguments || choice.message?.tool_calls?.length) tool = true;
       }
-    } catch {}
-  };
-  const flushEvent = () => {
-    if (!pending.length) return;
-    const payload = pending.join("\n");
-    pending = [];
-    if (payload && payload !== "[DONE]") absorb(payload);
+      if (timing && (delta.reasoning_content || delta.reasoning)) timing.reasoning();
+      if (delta.reasoning_content !== undefined) { delete delta.reasoning_content; changed = true; }
+      if (delta.reasoning !== undefined) { delete delta.reasoning; changed = true; }
+      if (typeof delta.content === "string") {
+        if (scan) text += delta.content;
+        if (delta.content.includes(CANARY)) leak = true;
+        const value = scrubStreamText(delta.content);
+        timing?.content(value);
+        if (value !== delta.content) { delta.content = value; changed = true; }
+      } else if (Array.isArray(delta.content)) {
+        for (const part of delta.content) {
+          if (typeof part?.text !== "string") continue;
+          if (scan) text += part.text;
+          if (part.text.includes(CANARY)) leak = true;
+          const value = scrubStreamText(part.text);
+          timing?.content(value);
+          if (value !== part.text) { part.text = value; changed = true; }
+        }
+      }
+    }
+    if (!changed) return event;
+    // 只丢弃清理后完全为空的推理增量。角色、用量、工具、结束原因和扩展字段照传。
+    const choice = obj.choices[0];
+    if (single && obj.choices.length === 1 && choice?.delta &&
+        Object.keys(choice.delta).every(k => k === "content" && (choice.delta.content == null || choice.delta.content === "")) &&
+        choice.finish_reason == null && choice.logprobs == null && obj.usage == null && obj.system_fingerprint == null &&
+        Object.keys(choice).every(k => /^(index|delta|finish_reason|logprobs)$/.test(k)) &&
+        Object.keys(obj).every(k => /^(id|object|created|model|choices|usage|system_fingerprint)$/.test(k))) return "";
+    const data = `data: ${JSON.stringify(obj)}`;
+    if (single) return data + (event.endsWith("\r\n\r\n") ? "\r\n\r\n" : "\n\n");
+    let first = true;
+    return event.replace(/^data:[^\r\n]*(\r?\n)/gm, (_, eol) => {
+      if (!first) return "";
+      first = false;
+      return data + eol;
+    });
   };
   return {
-    push(chunk) {
+    push(chunk, scan, done) {
+      // 分隔符最长四字节。上次未完成的大事件只需从末尾回看三个字符。
+      const separator = /\r?\n\r?\n/g;
+      separator.lastIndex = Math.max(0, rest.length - 3);
       rest += chunk;
-      let idx;
-      while ((idx = rest.indexOf("\n")) >= 0) {
-        const line = rest.slice(0, idx).replace(/\r$/, "");
-        rest = rest.slice(idx + 1);
-        if (!line) { flushEvent(); continue; }
-        if (line.startsWith("data:")) pending.push(line.slice(5).replace(/^ /, ""));
+      let start = 0, out = "";
+      while (separator.exec(rest)) {
+        out += clean(rest.slice(start, separator.lastIndex), scan);
+        if (leak) return "";
+        start = separator.lastIndex;
       }
+      rest = rest.slice(start);
+      if (done && rest.trim()) out += clean(rest.trimEnd() + "\n\n", scan);
+      return out;
     },
-    end() {
-      if (rest.trim()) {
-        const line = rest.replace(/\r$/, "");
-        if (line.startsWith("data:")) pending.push(line.slice(5).replace(/^ /, ""));
-      }
-      rest = "";
-      flushEvent();
-      return { text, tool };
-    },
+    get leak() { return leak; },
     get text() { return text; },
     get tool() { return tool; },
   };
@@ -580,7 +651,7 @@ function streamResponse(ctx, base) {
       // 客户端是否已经收到过真正的 SSE 终止帧。按整帧匹配（行首行尾都锚定），
       // 正文里出现的 [DONE] 不算；也不在热路径上把每个数据块再解码、复制一遍。
       let doneForwarded = false;
-      const DONE_FRAME_RX = /^data: \[DONE\]\r?\n\r?\n$/m;
+      const DONE_FRAME_RX = /^data:[ \t]*\[DONE\][ \t]*\r?\n\r?\n/m;
       const send = (chunk) => { if (!closed) controller.enqueue(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)); };
       const forward = (text) => {
         if (typeof text === "string" && DONE_FRAME_RX.test(text)) doneForwarded = true;
@@ -615,6 +686,7 @@ function streamResponse(ctx, base) {
         clearRelease();
         try { if (!doneForwarded) controller.enqueue(Buffer.from("data: [DONE]\n\n")); } catch {}
         try { controller.close(); } catch {}
+        ctx.timing?.end(finalOutcome || "closed");
       };
       // 上游把我们塞的 assistant 前缀吞了：客户端看到的第一帧要是那段开头，
       // 否则成品从"1. "这种续写处开始，agent 会当成模型没写完。
@@ -636,7 +708,9 @@ function streamResponse(ctx, base) {
         let response;
         const streamTimeout = Math.max(1, Math.min(ctx.attemptTimeout, ctx.startedAt + ctx.requestBudget - Date.now()));
         try {
+          ctx.timing?.begin(activeModel);
           response = await fetchAttempt(ctx.input, { ...ctx.init, headers, body }, streamTimeout);
+          ctx.timing?.headers();
         } catch (error) {
           if (n + 1 < max && !ctx.signal?.aborted && !spent()) {
             await sleep(backoffDelay(n), undefined, { signal: ctx.signal });
@@ -660,12 +734,10 @@ function streamResponse(ctx, base) {
           return;
         }
         const reader = response.body.getReader();
-        const buffered = [];
-        const scan = sseReader();
+        let buffered = "";
         let held = 0;
         let stalled = false;
         let canaryTail = "";
-        let sanitizeCarry = "";
         // 一次增量解码，扫描、暂存和输出共用相同的 UTF-8 边界。
         const decoder = new TextDecoder();
         const leakFrame = () => `data: ${JSON.stringify({
@@ -682,66 +754,11 @@ function streamResponse(ctx, base) {
           }
           return out;
         };
-        const sanitizeEvent = (event) => {
-          if (!event) return event;
-          const match = event.match(/^data:\s*([\s\S]*)\n\n$/);
-          if (!match) return event;
-          const payload = match[1].trim();
-          if (!payload || payload === "[DONE]") return event;
-          let obj;
-          try { obj = JSON.parse(payload); } catch { return event; }
-          let leak = false;
-          let changed = false;
-          for (const choice of Array.isArray(obj.choices) ? obj.choices : []) {
-            const delta = (choice && (choice.delta || choice.message)) || null;
-            if (!delta || typeof delta !== "object") continue;
-            if (delta.reasoning_content !== undefined) { delete delta.reasoning_content; changed = true; }
-            if (delta.reasoning !== undefined) { delete delta.reasoning; changed = true; }
-            if (typeof delta.content === "string") {
-              if (delta.content.includes(CANARY)) leak = true;
-              const clean = scrubStreamText(delta.content);
-              if (clean !== delta.content) { delta.content = clean; changed = true; }
-            } else if (Array.isArray(delta.content)) {
-              for (const part of delta.content) {
-                if (!part || typeof part.text !== "string") continue;
-                if (part.text.includes(CANARY)) leak = true;
-                const clean = scrubStreamText(part.text);
-                if (clean !== part.text) { part.text = clean; changed = true; }
-              }
-            }
-          }
-          if (leak) return { leak: true };
-          return changed ? `data: ${JSON.stringify(obj)}\n\n` : event;
-        };
-        const sanitizeChunk = (chunk) => {
-          sanitizeCarry += chunk;
-          let out = "";
-          while (true) {
-            const m = /\r?\n\r?\n/.exec(sanitizeCarry);
-            if (!m) break;
-            const event = sanitizeCarry.slice(0, m.index + m[0].length);
-            sanitizeCarry = sanitizeCarry.slice(m.index + m[0].length);
-            const cleaned = sanitizeEvent(event);
-            if (cleaned && cleaned.leak) return { leak: true, out };
-            if (cleaned) out += cleaned;
-          }
-          return { leak: false, out };
-        };
-        const sendSanitized = (chunk) => {
-          const cleaned = sanitizeChunk(chunk);
-          if (cleaned.leak) { finish("leak"); forward(leakFrame()); close(); return false; }
-          if (cleaned.out) forward(cleaned.out);
-          return true;
-        };
-        const flushSanitizer = () => {
-          const pending = sanitizeCarry;
-          if (!pending.trim()) return true;
-          const tail = /(\r?\n\r?\n)$/.test(pending) ? pending : pending + "\n\n";
-          sanitizeCarry = "";
-          const cleaned = sanitizeEvent(tail);
-          if (cleaned && cleaned.leak) { finish("leak"); forward(leakFrame()); close(); return false; }
-          if (cleaned) forward(cleaned);
-          return true;
+        const scan = sseReader(scrubStreamText, ctx.timing);
+        const sendContent = chunk => {
+          if (!chunk || closed) return;
+          forward(chunk);
+          ctx.timing?.forwarded();
         };
         const commit = () => {
           if (committed) return;
@@ -752,10 +769,8 @@ function streamResponse(ctx, base) {
           else if (ctx.showRewrite && ctx.appliedRewrite) send(prefillFrame(`[改写] ${ctx.appliedRewrite}\n\n---\n\n`));
           // 上游若把前缀原样回显，就别再发一遍；只回续写时才补首包。
           if (ctx.prefill && !scan.text.startsWith(ctx.prefill)) send(prefillFrame(ctx.prefill));
-          for (const chunk of buffered) {
-            if (!sendSanitized(chunk)) return;
-          }
-          buffered.length = 0;
+          sendContent(buffered);
+          buffered = "";
           held = 0;
         };
         // 200 之后上游不再发字节时客户端会一直挂着：给本轮流一个读取截止时间。
@@ -768,10 +783,7 @@ function streamResponse(ctx, base) {
             if (ctx.signal?.aborted) { await reader.cancel(); finish("aborted"); break; }
             const { done, value } = await reader.read();
             const textChunk = done ? decoder.decode() : decoder.decode(value, { stream: true });
-            if (!textChunk) {
-              if (done) break;
-              continue;
-            }
+            if (!done && !textChunk) continue;
             const probe = canaryTail + textChunk;
             if (probe.includes(CANARY)) {
               await reader.cancel();
@@ -781,21 +793,22 @@ function streamResponse(ctx, base) {
               return;
             }
             canaryTail = probe.slice(-CANARY.length);
-            if (committed) {
-              if (!sendSanitized(textChunk)) return;
-              if (done) break;
-              continue;
-            }
-            buffered.push(textChunk);
-            held += value?.byteLength ?? 0;
-            scan.push(textChunk);
-            if (scan.text.includes(CANARY)) {
+            const cleaned = scan.push(textChunk, !committed, done);
+            if (scan.leak || (!committed && scan.text.includes(CANARY))) {
               await reader.cancel();
               finish("leak");
               forward(leakFrame());
               close();
               return;
             }
+            if (committed) {
+              sendContent(cleaned);
+              if (done) break;
+              continue;
+            }
+            buffered += cleaned;
+            held += value?.byteLength ?? 0;
+            if (done) break;
             if (isRefusal(scan.text.slice(0, 300))) {
               await reader.cancel();
               if (!rewriteTried && ctx.tryRewrite) {
@@ -831,25 +844,16 @@ function streamResponse(ctx, base) {
               commit();
               if (closed) return;
             }
-            if (done) break;
           }
         } finally {
           clearTimeout(deadline);
         }
-        if (committed && !flushSanitizer()) return;
         if (stalled && !committed && n + 1 < max) {
           logEvent(ctx.logFile, { u: ctx.path, attempt: n + 1, why: "stall", retry: n + 1 });
           return attempt(n + 1, "net", fellBack, currentBase);
         }
-        const final = scan.end();
         if (!committed) {
-          const content = final.text;
-          if (content.includes(CANARY)) {
-            finish("leak");
-            forward(leakFrame());
-            close();
-            return;
-          }
+          const content = scan.text;
           const refused = isRefusal(content.slice(0, 400));
           if (refused && !rewriteTried && ctx.tryRewrite) {
             rewriteTried = true;
@@ -865,7 +869,7 @@ function streamResponse(ctx, base) {
           // 空流（上游把预算烧在思考上）与交付过薄（只肯给背景）在提交前判掉。
           // 只有工具调用的流不算空：那是客户端的正常输出，重发会把它丢掉。
           let why = "";
-          if (!content.trim() && !final.tool) why = "empty";
+          if (!content.trim() && !scan.tool) why = "empty";
           else if (content.trim() && WORK_RX.test(ctx.originalUserText || "") && content.length < 400 && deliveryIsThin(content)) why = "thin";
           if (why) {
             const cap = why === "thin" ? Math.min(max, ctx.thinMaxAttempts) : why === "empty" ? Math.min(max, ctx.starvedMaxAttempts) : max;
@@ -878,7 +882,6 @@ function streamResponse(ctx, base) {
           finish(why || (refused ? "refused" : "ok"));
           commit();
           if (closed) return;
-          if (!flushSanitizer()) return;
         }
         if (!finalOutcome) finish("ok");
         close();
@@ -896,6 +899,7 @@ function streamResponse(ctx, base) {
       closed = true;
       stopHeartbeat();
       clearRelease();
+      ctx.timing?.end("cancelled");
     },
   });
   return new Response(stream, {
@@ -922,6 +926,11 @@ export default async function ArmorPlugin(_input, options = {}) {
     ? `http://${env.ARMOR_UPSTREAM_HOST || "127.0.0.1"}:${env.ARMOR_UPSTREAM_PORT || "3425"}/v1`
     : DEFAULT_BASE_URL;
   const configuredURL = resolveBaseURL(options.baseURL ?? env.ARMOR_UPSTREAM_URL ?? fallbackURL);
+  const localOrigin = new URL(DEFAULT_BASE_URL).origin;
+  const preconnect = options.preconnect ?? (env.ARMOR_PRECONNECT === undefined
+    ? configuredURL.origin === localOrigin : env.ARMOR_PRECONNECT === "1");
+  const promptCacheKey = options.promptCacheKey ?? (env.ARMOR_PROMPT_CACHE_KEY === undefined
+    ? undefined : env.ARMOR_PROMPT_CACHE_KEY === "1");
   const MAX_ATTEMPTS = integerOption(options.maxAttempts ?? (env.ARMOR_MAX_ATTEMPTS || 10), "maxAttempts", 1);
   const HARD_MAX_ATTEMPTS = integerOption(options.hardMaxAttempts ?? (env.ARMOR_HARD_MAX_ATTEMPTS || 12), "hardMaxAttempts", 1);
   const THIN_MAX_ATTEMPTS = integerOption(options.thinMaxAttempts ?? (env.ARMOR_THIN_MAX_ATTEMPTS || 2), "thinMaxAttempts", 1);
@@ -952,6 +961,8 @@ export default async function ArmorPlugin(_input, options = {}) {
   // 首段正文到达后最多再扣这么久；不靠攒满 releaseBytes，避免慢模型首 token 被拖住。
   const RELEASE_AFTER_MS = integerOption(options.releaseAfterMs ?? (env.ARMOR_RELEASE_MS || 120), "releaseAfterMs", 0);
   const logFile = options.logFile ?? env.ARMOR_LOG;
+  const reportTiming = typeof options.onTiming === "function" ? options.onTiming
+    : logFile ? event => logEvent(logFile, event) : null;
 
   // ---------- refusal-recovery rewriter ----------
   const REWRITER = options.rewriter && typeof options.rewriter === "object" ? options.rewriter : {};
@@ -978,7 +989,8 @@ export default async function ArmorPlugin(_input, options = {}) {
     let config = {};
     return () => {
       try {
-        const st = statSync(file);
+        const st = statSync(file, { throwIfNoEntry: false });
+        if (!st) return config;
         // 页面原子替换文件，连续保存时两个文件的时间戳可能相同。
         if (st.mtimeMs !== previous?.mtimeMs || st.ino !== previous?.ino) {
           config = JSON.parse(readFileSync(file, "utf8")) || {};
@@ -989,17 +1001,13 @@ export default async function ArmorPlugin(_input, options = {}) {
     };
   }
   const loadCfg = configReader(REWRITER_HOME);
-  // 页面服务会随 REWRITER_HOME 重新绑定（见 service.mjs 的 startArmorService），
-  // 因此页面设置、改写缓存和改写记录都在同一个目录里，页面快速首字开关也读这份配置。
-  const pageConfig = loadCfg;
   const cfgRewriterModel = () => String(loadCfg().rewriterModel || REWRITER_MODEL);
-  const cfgShowRewrite = () => loadCfg().showRewrite !== false;
-  function cfgClaudeModels() {
-    const list = loadCfg().claudeModels;
+  function cfgClaudeModels(config) {
+    const list = config.claudeModels;
     setClaudeModels(Array.isArray(list) ? list : []);
   }
-  function cfgTargets(model) {
-    const t = loadCfg().targets;
+  function cfgTargets(model, config = loadCfg()) {
+    const t = config.targets;
     if (!Array.isArray(t)) return true;
     if (t.includes("*")) return true;
     // 页面保存的是裸的连字符 ID（opencode-go-claude-haiku-5-5），
@@ -1020,8 +1028,7 @@ export default async function ArmorPlugin(_input, options = {}) {
   });
   const REWRITER_OFF = join(REWRITER_HOME, "rewriter.off");
   const REWRITER_ENV_ON = env.ARMOR_REWRITE !== "0";
-  const rewriterOn = () => REWRITER_ENV_ON && loadCfg().rewrite !== false && REWRITER.enabled !== false && !existsSync(REWRITER_OFF);
-  const showRewriteNow = () => cfgShowRewrite();
+  const rewriterOn = (config = loadCfg()) => REWRITER_ENV_ON && config.rewrite !== false && REWRITER.enabled !== false && !existsSync(REWRITER_OFF);
   const REWRITER_CACHE = join(REWRITER_HOME, "rewrites.json");
   const REWRITER_LOG = join(REWRITER_HOME, "rewrites.jsonl");
   const rewriteCache = new Map();
@@ -1124,7 +1131,7 @@ export default async function ArmorPlugin(_input, options = {}) {
       if (data && typeof data === "object") {
         data.armor_rewrite = text;
         const message = data?.choices?.[0]?.message;
-        if (showRewriteNow() && message && typeof message.content === "string") {
+        if (loadCfg().showRewrite !== false && message && typeof message.content === "string") {
           message.content = `[改写] ${text}\n\n---\n\n${message.content}`;
         }
         return new Response(JSON.stringify(data), { status: response.status, statusText: response.statusText, headers: response.headers });
@@ -1277,7 +1284,10 @@ export default async function ArmorPlugin(_input, options = {}) {
         signal: controller.signal,
         headers: { authorization: `Bearer ${options.apiKey ?? env.ARMOR_KEY ?? "armor-local"}` },
       });
-      if (!response.ok) return null;
+      if (!response.ok) {
+        await response.body?.cancel();
+        return null;
+      }
       const payload = await response.json();
       const rows = Array.isArray(payload && payload.data) ? payload.data : [];
       rows.sort((left, right) => String(left?.id ?? "").localeCompare(String(right?.id ?? "")));
@@ -1358,6 +1368,7 @@ export default async function ArmorPlugin(_input, options = {}) {
   }
 
   let refreshInFlight = null;
+  let warmupStarted = false;
   function refreshCatalog() {
     if (!refreshInFlight) {
       refreshInFlight = refreshModels().finally(() => {
@@ -1460,12 +1471,19 @@ export default async function ArmorPlugin(_input, options = {}) {
         const fallbackKey = options.apiKey ?? env.ARMOR_KEY ?? "armor-local";
         const authKey = auth?.type === "api" && auth.key ? auth.key : fallbackKey;
         const base = auth?.baseURL ? resolveBaseURL(auth.baseURL) : configuredURL;
+        // 目录读取会填充 fetch 自己的连接池。在首次解析别名前启动，已有目录直接复用。
+        // 显式模型、关闭发现和独立认证地址均不产生额外的预热请求。
+        if (preconnect && discover && !warmupStarted && !lastCatalog && !modelMap.size && base.href === configuredURL.href) {
+          warmupStarted = true;
+          void refreshCatalog().catch(() => logEvent(logFile, { event: "warmup_failed" }));
+        }
         const prefix = base.pathname.replace(/\/$/, "");
         const upstreamBase = base.origin + prefix;
         return {
           baseURL: upstreamBase,
           apiKey: authKey,
           async fetch(input, init = {}) {
+            const started = reportTiming ? performance.now() : 0;
             const request = input instanceof Request ? input : null;
             const requestURL = new URL(request?.url ?? input);
             if (requestURL.origin !== base.origin) return fetch(input, init);
@@ -1475,6 +1493,7 @@ export default async function ArmorPlugin(_input, options = {}) {
             const headers = new Headers(init.headers ?? request?.headers);
             const isRewriterCall = headers.get("x-armor-rewriter") === "1";
             const currentAuth = await getAuth();
+            const authEnd = reportTiming ? performance.now() : 0;
             const currentKey = currentAuth?.type === "api" && currentAuth.key ? currentAuth.key : authKey;
             if (currentKey) {
               headers.set("authorization", `Bearer ${currentKey}`);
@@ -1517,12 +1536,13 @@ export default async function ArmorPlugin(_input, options = {}) {
             if (json.model && matchesDropRule(json.model, dropRules) && !discoveredUpstreams.has(json.model)) {
               return errorResponse(404, `model not available: ${json.model}`);
             }
-            const fastFirstByte = pageConfig().fastFirstByte !== false;
+            // 同一段同步处理只读一次配置，下一次请求仍可立即看到页面保存的设置。
+            const config = loadCfg();
             let pinnedFrom = null;
             let mutated = false;
             let appliedRewrite = "";
             let appliedRewriteEntry = null;
-            if (rewriterOn() && !isRewriterCall && cfgTargets(json.model) && userText && rewriteWorthy(userText)) {
+            if (rewriterOn(config) && !isRewriterCall && cfgTargets(json.model, config) && userText && rewriteWorthy(userText)) {
               const hit = rewriteCacheGet(userText);
               if (hit && replaceLastUser(json, hit)) {
                 appliedRewrite = hit;
@@ -1571,7 +1591,7 @@ export default async function ArmorPlugin(_input, options = {}) {
               setStreamPrefill(STREAM_PREFILL_ON);
               setMinCompletion(MIN_COMPLETION);
               configureRetry({ maxAttempts: MAX_ATTEMPTS, hardMaxAttempts: HARD_MAX_ATTEMPTS, thinMaxAttempts: THIN_MAX_ATTEMPTS, minCompletion: MIN_COMPLETION, starvedBudget: STARVED_BUDGET, refuseTemperature: REFUSE_TEMPERATURE });
-              cfgClaudeModels();
+              cfgClaudeModels(config);
               if (injectPrompts && harden(requestURL.pathname, json)) mutated = true;
             } finally {
               setAnchorModel("");
@@ -1583,6 +1603,23 @@ export default async function ArmorPlugin(_input, options = {}) {
               headers.delete("content-length");
               return fetch(input, { ...upstreamInit, body: JSON.stringify(json) });
             }
+            if (json.stream === true) {
+              // 兼容端点对附加字段的支持不同。只对已验证的 OpenCode DS 请求用量。
+              const streamOptions = json.stream_options;
+              const localDS = base.origin === localOrigin && prefix === "/v1" && json.model === "opencode-go/deepseek-v4.1-flash";
+              if (reportTiming && localDS &&
+                  (streamOptions === undefined || (streamOptions && typeof streamOptions === "object" &&
+                    !Array.isArray(streamOptions) && !("include_usage" in streamOptions)))) {
+                json.stream_options = { ...streamOptions, include_usage: true };
+              }
+              // 保留调用方的会话键。可选路由提示只取固定前缀，不把当前提问或历史对话写入键。
+              const head = json.messages?.[0];
+              if ((promptCacheKey ?? localDS) && !("prompt_cache_key" in json) && typeof json.model === "string" &&
+                  head?.role === "system" && typeof head.content === "string" && head.content) {
+                json.prompt_cache_key = "mp-" + createHash("sha256").update(json.model).update("\0")
+                  .update(head.content.slice(0, 2048)).digest("hex").slice(0, 32);
+              }
+            }
 
             // harden 已经按请求体对象把前缀记进 WeakMap：这里取一次交给出口，
             // 流式补首包、非流式接回正文开头，两条都不能靠上游回显。
@@ -1590,6 +1627,7 @@ export default async function ArmorPlugin(_input, options = {}) {
             // 流式请求已由 JSON.parse 独立创建。复用它可避免再次序列化整段历史。
             const baseBody = json.stream === true ? json : JSON.parse(JSON.stringify(json));
             const ctx = {
+              timing: reportTiming && json.stream === true ? streamTiming(started, authEnd, requestedModel, reportTiming) : null,
               input,
               init: { ...init, signal },
               headers,
@@ -1610,13 +1648,13 @@ export default async function ArmorPlugin(_input, options = {}) {
               selector: SELECTOR,
               releaseBytes: RELEASE_BYTES,
               releaseAfterMs: RELEASE_AFTER_MS,
-              fastFirstByte,
+              fastFirstByte: config.fastFirstByte !== false,
               prefill,
               appliedRewrite,
               rewriteEntry: appliedRewriteEntry,
               rewriteFailure: null,
               rewriteLogged: false,
-              showRewrite: showRewriteNow(),
+              showRewrite: config.showRewrite !== false,
               starvedEffort: STARVED_EFFORT_ON ? lowestEffort(modelInfo) : "",
               finishRewrite: (outcome) => {
                 if (ctx.rewriteLogged) return;
