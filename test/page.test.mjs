@@ -49,14 +49,14 @@ test('settings and activity stay independent of the model catalog', async t => {
     assert.deepEqual(result, { config: { ...first.config, pageCatalogTtl, pageLogLimit } });
     assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), result.config);
     const activity = await get('state?view=log');
-    assert.deepEqual(activity, { cache: 2, log: Array.from({ length: pageLogLimit }, (_, i) => ({ id: 24 - i })) });
+    assert.deepEqual(activity, { cache: 2, cached: [], log: Array.from({ length: pageLogLimit }, (_, i) => ({ id: 24 - i })) });
   }
   const saved = readFileSync(file, 'utf8');
   for (const patch of [{ fastFirstByte: 'yes' }, { pageCatalogTtl: -1 }, { pageLogLimit: 21, pageCatalogTtl: 0 }, { pageLogLimit: '5' }]) {
     assert.equal((await post(patch)).status, 400);
     assert.equal(readFileSync(file, 'utf8'), saved);
   }
-  assert.deepEqual(await (await post({}, 'log/clear?view=log')).json(), { ok: true, cache: 2, log: [] });
+  assert.deepEqual(await (await post({}, 'log/clear?view=log')).json(), { ok: true, cache: 0, cached: [], log: [] });
   assert.equal(calls, 0);
 });
 

@@ -73,7 +73,7 @@ let activeHome = "";
 
 // 同一次插件生命周期里，模块加载（默认目录）与插件初始化（rewriter.home / servicePort）会各调用一次。
 // 参数相同直接复用；目录或端口不同就把旧服务换掉，否则页面会一直读旧目录或旧端口。
-export function startArmorService({ home, port, providerId = "", fallbackModels = [], defaultRewriterModel = "armor/opencode-go-deepseek-v4.1-flash" }) {
+export function startArmorService({ home, port, providerId = "", fallbackModels = [], defaultRewriterModel = "armor/opencode-go-deepseek-v4.1-flash", hooks = null }) {
   const serviceSpec = `${home}\u0000${port}`;
   if (server && server.listening) {
     const reuses = activeHome === home && (activeSpec === serviceSpec || server.address()?.port === port);
@@ -197,10 +197,30 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   const cacheCount = () => {
     try { return Object.keys(JSON.parse(readFileSync(cacheFile, "utf8"))).length; } catch { return 0; }
   };
+  // 缓存里的改写结果也要能列出来：旧条目是纯字符串，新条目带原文、时间与改写模型。
+  const readCache = (limit) => {
+    let stored;
+    try { stored = JSON.parse(readFileSync(cacheFile, "utf8")); } catch { return []; }
+    if (!stored || typeof stored !== "object") return [];
+    const rows = [];
+    for (const [key, value] of Object.entries(stored)) {
+      const entry = typeof value === "string" ? { rewritten: value } : value;
+      if (!entry || typeof entry !== "object" || typeof entry.rewritten !== "string" || !entry.rewritten) continue;
+      rows.push({
+        key: String(key).slice(0, 12),
+        original: typeof entry.original === "string" ? entry.original : "",
+        rewritten: entry.rewritten,
+        at: Number(entry.at) || 0,
+        model: typeof entry.model === "string" ? entry.model : "",
+      });
+    }
+    rows.sort((a, b) => b.at - a.at);
+    return rows.slice(0, limit);
+  };
   // 旧客户端仍拿到完整状态。页面按需读取，保存配置不等待模型目录。
   const payload = async (view, refresh = false, config = readConfig()) => {
     if (view === "config") return { config };
-    if (view === "log") return { cache: cacheCount(), log: readLog(config.pageLogLimit) };
+    if (view === "log") return { cache: cacheCount(), log: readLog(config.pageLogLimit), cached: readCache(config.pageLogLimit) };
     const models = await listModels(config.pageCatalogTtl, refresh);
     const catalog = { models: models.all, targets: models.targets };
     if (view === "catalog") return { ...catalog, stale: models.stale };
@@ -423,9 +443,13 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     if (req.method === "POST" && pathname === "/armor/log/clear") {
       let ok = true;
       try {
+        // 先清改写器内存里的缓存，否则下一次保存会把旧条目写回文件。
+        if (hooks && typeof hooks.clearRewrites === "function") hooks.clearRewrites();
         mkdirSync(home, { recursive: true });
         writeFileSync(logFile, "", { mode: 0o600 });
         chmodSync(logFile, 0o600);
+        writeFileSync(cacheFile, "{}", { mode: 0o600 });
+        chmodSync(cacheFile, 0o600);
       } catch { ok = false; }
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
       res.end(JSON.stringify({ ...(await payload(view)), ok }));

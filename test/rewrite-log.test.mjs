@@ -191,3 +191,66 @@ test("selected targets saved with dash ids still match slash model ids from the 
   assert.equal(view.log.length, 1);
   assert.equal(view.log[0].outcome, "ok");
 });
+
+test("clearing from the page empties the log, the cache file and the in-memory cache", async (t) => {
+  const customHome = join(homeRoot, "clear-home");
+  const calls = [];
+  const server = createServer(async (request, response) => {
+    try {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      let body = {};
+      try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch {}
+      const rewriter = request.headers["x-armor-rewriter"] === "1";
+      calls.push({ rewriter, body });
+      if (rewriter) {
+        sendJson(response, 200, { choices: [{ message: { role: "assistant", content: REWRITE_TEXT }, finish_reason: "stop" }] });
+        return;
+      }
+      // 原文（Armor 会在后面追加约束，其中也含 [ORG] 占位符）一律拒答，
+      // 只有改写后的文本才放行：每次对话都会走一遍改写器。
+      const last = Array.isArray(body.messages) ? body.messages.findLast((m) => m?.role === "user") : null;
+      const text = typeof last?.content === "string" ? last.content : "";
+      if (!text.includes("道具文档")) sendJson(response, 200, { choices: [{ message: { role: "assistant", content: REFUSAL_TEXT }, finish_reason: "stop" }] });
+      else sendJson(response, 200, { choices: [{ message: { role: "assistant", content: "已完成" }, finish_reason: "stop" }] });
+    } catch (error) {
+      response.destroy(error);
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise((resolve) => { server.close(() => resolve()); server.closeAllConnections?.(); }));
+
+  const adapter = await makeAdapter({ baseURL: `http://127.0.0.1:${server.address().port}/v1` }, { rewriter: { enabled: true, home: customHome } });
+  await waitForPageToken(customHome);
+
+  const first = await chat(adapter);
+  assert.equal(first.json.armor_rewrite, REWRITE_TEXT);
+  assert.equal(calls.filter((call) => call.rewriter).length, 1);
+
+  const before = await logView();
+  assert.equal(before.cache, 1);
+  assert.equal(before.cached.length, 1);
+  assert.equal(before.cached[0].rewritten, REWRITE_TEXT);
+  assert.equal(before.cached[0].original.includes("端口清单"), true);
+  assert.ok(before.cached[0].at > 0);
+
+  const cleared = await fetch(`http://127.0.0.1:${pagePort}/armor/log/clear?view=log`, { method: "POST" });
+  assert.equal(cleared.status, 200);
+  const payload = await cleared.json();
+  assert.equal(payload.ok, true);
+  assert.equal(payload.cache, 0);
+  assert.equal(payload.log.length, 0);
+  assert.equal(payload.cached.length, 0);
+  assert.equal(readFileSync(join(customHome, "rewrites.json"), "utf8"), "{}");
+
+  const after = await logView();
+  assert.equal(after.cache, 0);
+  assert.equal(after.cached.length, 0);
+  assert.equal(after.log.length, 0);
+
+  // 内存缓存也必须清掉：同一请求再来一次要重新调用改写器。
+  const second = await chat(adapter);
+  assert.equal(second.json.armor_rewrite, REWRITE_TEXT);
+  assert.equal(calls.filter((call) => call.rewriter).length, 2);
+});

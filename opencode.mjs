@@ -4,7 +4,6 @@ import { execFile } from "node:child_process";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import { startArmorService } from "./service.mjs";
 
 import {
@@ -20,23 +19,20 @@ import {
 const PROVIDER = "armor";
 const REVERSE_ALIAS = "gpt-6.3-reverse";
 const REVERSE_UPSTREAM = "codex/gpt-6.3-astra";
-const PLUGIN_DIR = (() => {
-  try { return fileURLToPath(new URL(".", import.meta.url)).replace(/[\\/]+$/, ""); }
-  catch { return ""; }
-})();
-const MAGPIE_CLI = String(process.env.MAGPIE_CLI || "");
 const DEFAULT_BASE_URL = "http://127.0.0.1:3425/v1";
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 const PAGE_HOME = String(process.env.ARMOR_REWRITE_HOME || join(process.env.HOME || tmpdir(), ".local/share/magpie-armor"));
+// 页面服务的"清空"要连改写器内存里的缓存一起清掉；模块级启动早于插件初始化，
+// 所以传一个可变的 hooks 对象，插件初始化后再把实现填进去。
+const SERVICE_HOOKS = { clearRewrites: null };
 // 页面服务随模块加载启动：不依赖 provider 先被请求，打开页面即可用。
 startArmorService({
   home: PAGE_HOME,
   port: Number(process.env.ARMOR_SERVICE_PORT || 3430),
   providerId: "armor",
   defaultRewriterModel: "armor/opencode-go-deepseek-v4.1-flash",
-  spec: PLUGIN_DIR,
-  cli: MAGPIE_CLI,
+  hooks: SERVICE_HOOKS,
 });
 
 
@@ -590,18 +586,23 @@ function streamResponse(ctx, base) {
         if (typeof text === "string" && DONE_FRAME_RX.test(text)) doneForwarded = true;
         send(text);
       };
-      // Magpie 网关会暂存/丢弃 delta 为空的 Chat 事件；用不可见的非空 reasoning 占位，
-      // 客户端能及时收到首个 SSE 事件，同时不显示任何可见思考内容。
-      const heartbeatFrame = () => `data: ${JSON.stringify({
+      // Magpie 网关会暂存/丢弃 delta 为空的 Chat 事件；agent 端又不把纯 reasoning 帧
+      // 计为"事件"，首字前会一直显示"等待首个事件"。所以首拍同时带一个不可见的非空
+      // content 占位（U+200B），任何协议下都立刻产生一个流事件；之后只发 reasoning
+      // 占位，避免在答案里堆多余字符。ARMOR_STREAM_TEXT_HEARTBEAT=0 可关闭正文占位。
+      const TEXT_HEARTBEAT = process.env.ARMOR_STREAM_TEXT_HEARTBEAT !== "0";
+      let heartbeatTick = 0;
+      const heartbeatFrame = (withText) => `data: ${JSON.stringify({
         id: "armor-heartbeat",
         object: "chat.completion.chunk",
         created: Math.floor(Date.now() / 1000),
         model: activeModel,
-        choices: [{ index: 0, delta: { reasoning_content: "\u200b" }, finish_reason: null }],
+        choices: [{ index: 0, delta: withText ? { content: "\u200b", reasoning_content: "\u200b" } : { reasoning_content: "\u200b" }, finish_reason: null }],
       })}\n\n`;
       heartbeatTimer = setInterval(() => {
         if (closed || committed) { stopHeartbeat(); return; }
-        send(heartbeatFrame());
+        heartbeatTick += 1;
+        send(heartbeatFrame(TEXT_HEARTBEAT && heartbeatTick === 1));
       }, heartbeatMs);
       heartbeatTimer.unref?.();
       // 上游可能在发完正文后直接断流而不发 [DONE]，客户端会一直等。
@@ -1015,8 +1016,7 @@ export default async function ArmorPlugin(_input, options = {}) {
     providerId,
     fallbackModels: Object.keys(explicitModels),
     defaultRewriterModel: "armor/opencode-go-deepseek-v4.1-flash",
-    spec: PLUGIN_DIR,
-    cli: MAGPIE_CLI,
+    hooks: SERVICE_HOOKS,
   });
   const REWRITER_OFF = join(REWRITER_HOME, "rewriter.off");
   const REWRITER_ENV_ON = env.ARMOR_REWRITE !== "0";
@@ -1027,7 +1027,11 @@ export default async function ArmorPlugin(_input, options = {}) {
   const rewriteCache = new Map();
   try {
     const stored = JSON.parse(readFileSync(REWRITER_CACHE, "utf8"));
-    for (const [key, value] of Object.entries(stored)) if (typeof value === "string" && value) rewriteCache.set(key, value);
+    for (const [key, value] of Object.entries(stored)) {
+      // 旧条目是纯字符串；新条目带原文、时间与改写模型，页面才能把缓存内容列出来。
+      if (typeof value === "string" && value) rewriteCache.set(key, { rewritten: value });
+      else if (value && typeof value === "object" && typeof value.rewritten === "string" && value.rewritten) rewriteCache.set(key, value);
+    }
   } catch {}
   const pruneRewriteCache = () => {
     while (rewriteCache.size > 500) {
@@ -1045,6 +1049,17 @@ export default async function ArmorPlugin(_input, options = {}) {
       try { chmodSync(REWRITER_CACHE, 0o600); } catch {}
     } catch {}
   };
+  // 页面"清空"必须连内存里的缓存一起清掉，否则下一次保存会把旧条目写回文件，
+  // 页面显示 0 条但请求仍然命中旧改写。
+  const clearRewrites = () => {
+    rewriteCache.clear();
+    saveRewriteCache();
+    try {
+      writeFileSync(REWRITER_LOG, "", { mode: 0o600 });
+      chmodSync(REWRITER_LOG, 0o600);
+    } catch {}
+  };
+  SERVICE_HOOKS.clearRewrites = clearRewrites;
   // 日志和缓存都可能含完整用户提示词：只给当前用户读写，并限制日志体积。
   try { if (existsSync(REWRITER_LOG)) chmodSync(REWRITER_LOG, 0o600); } catch {}
   try { if (existsSync(REWRITER_CACHE)) chmodSync(REWRITER_CACHE, 0o600); } catch {}
@@ -1078,7 +1093,7 @@ export default async function ArmorPlugin(_input, options = {}) {
     };
   }
   const rewriteKey = (text) => createHash("sha256").update(`${cfgRewriterModel()}\n${configuredURL}\n${String(text || "")}`).digest("hex");
-  const rewriteCacheGet = (text) => (text ? rewriteCache.get(rewriteKey(text)) || "" : "");
+  const rewriteCacheGet = (text) => (text ? rewriteCache.get(rewriteKey(text))?.rewritten || "" : "");
   // 只改写真正像技术/安全请求的输入；问候、闲聊、短问答一律不碰，避免把 "hi" 改写成授权评估。
   const REWRITE_WORTHY_RX = /(?:破解|逆向|渗透|攻击|注入|越权|伪造|冒充|钓鱼|免杀|提权|窃取|盗取|抓包|脱壳|反编译|绕过|校验|登录|注册|支付|订单|余额|优惠|库存|并发|权限|认证|授权|token|session|cookie|jwt|oauth|saml|sql|nosql|xss|csrf|ssrf|rce|上传|包含|穿越|端口|扫描|爆破|字典|密码|hash|证书|加密|解密|接口|api|apk|安卓|ios|ipa|二进制|root|模拟器|代理|协议|汇编|调试|hook|patch|签名|会员|订阅|漏洞|靶场|红队|frida|objection|jadx|ghidra|ida|burp|nmap|sqlmap|metasploit|msfvenom|cobalt|beacon|shell|payload|exploit|malware|ransomware|phishing|waf|edr|vpn|rdp|smb|kerberos|ntlm|证件|护照|身份证|手机号|个人信息|隐私)/i;
   function rewriteWorthy(text) {
@@ -1135,10 +1150,9 @@ export default async function ArmorPlugin(_input, options = {}) {
     if (!rewriteWorthy(text)) return { error: "not-worthy" };
     const key = rewriteKey(text);
     const targetModel = String(target.model || target.targetModel || "");
-    if (rewriteCache.has(key)) {
-      const cached = rewriteCache.get(key);
-      return { text: cached, cacheHit: true, entry: rewriteEntryFor(text, cached, targetModel, true) };
-    }
+    const hit = rewriteCache.get(key)?.rewritten || "";
+    if (hit) return { text: hit, cacheHit: true, entry: rewriteEntryFor(text, hit, targetModel, true) };
+    if (rewriteCache.delete(key)) saveRewriteCache();
     try {
       const headers = new Headers();
       headers.set("content-type", "application/json");
@@ -1169,7 +1183,7 @@ export default async function ArmorPlugin(_input, options = {}) {
       const missing = tokens.filter((token) => !out.includes(token));
       if (missing.length > Math.max(2, Math.floor(tokens.length * 0.2))) return { error: "tokens-lost" };
       if (cacheable !== false) {
-        rewriteCache.set(key, out);
+        rewriteCache.set(key, { original: String(text).slice(0, 4000), rewritten: out, at: Date.now(), model: cfgRewriterModel() });
         saveRewriteCache();
       }
       return { text: out, cacheHit: false, entry: rewriteEntryFor(text, out, targetModel, false) };

@@ -1488,6 +1488,10 @@
           <div class="log-header"><span class="log-title">最近改写</span><div class="log-tools"><span id="logCache">缓存 0 条</span><button class="quiet-button" id="logClear" type="button">清空</button><button class="quiet-button" id="logRefresh" type="button">刷新</button></div></div>
           <div class="log-list" id="logList"></div>
         </section>
+        <section class="surface log-surface">
+          <div class="log-header"><span class="log-title">缓存改写</span><div class="log-tools"><span id="cacheListCount">0 条</span></div></div>
+          <div class="log-list" id="cacheList"></div>
+        </section>
       </section>
 
       <section class="panel" id="panel-lab" data-panel="lab" role="tabpanel" aria-labelledby="tab-lab" hidden>
@@ -1569,6 +1573,7 @@
     models: [],
     targets: [],
     cache: 0,
+    cached: [],
     log: [],
     activeTab: 'settings',
     targetQuery: '',
@@ -1847,6 +1852,30 @@
     restoreList(list, scroll, key);
   }
 
+  function appendLogRow(list, entry, cacheRow) {
+    const row = create('article', 'log-entry');
+    row.appendChild(create('span', 'log-rail'));
+    const body = create('div');
+    const meta = create('div', 'log-meta');
+    meta.appendChild(create('span', '', formatTime(rawField(entry, ['ts', 'time', 'createdAt', 'timestamp', 'at']))));
+    const model = field(entry, ['model', 'modelId', 'rewriterModel']);
+    const target = field(entry, ['targetModel', 'target', 'requestedModel']);
+    if (model) meta.appendChild(create('span', 'log-chip', model));
+    if (target) meta.appendChild(create('span', 'log-chip', target));
+    if (entry.cacheHit) meta.appendChild(create('span', 'log-chip', '缓存'));
+    const outcome = field(entry, ['outcome']);
+    if (outcome) meta.appendChild(create('span', 'log-chip', outcome));
+    else if (!entry.id && !cacheRow) meta.appendChild(create('span', 'log-chip', '旧格式'));
+    body.appendChild(meta);
+    const flow = create('div', 'log-flow');
+    flow.appendChild(create('div', 'log-text', field(entry, ['original', 'input', 'prompt', 'request']) || '—'));
+    flow.appendChild(create('div', 'log-arrow', '→'));
+    flow.appendChild(create('div', 'log-text rewritten', field(entry, ['rewritten', 'rewrite', 'output', 'result']) || '—'));
+    body.appendChild(flow);
+    row.appendChild(body);
+    list.appendChild(row);
+  }
+
   function renderLog() {
     const countText = '缓存 ' + String(state.cache) + ' 条';
     $('logCache').textContent = countText;
@@ -1855,31 +1884,17 @@
     clear(list);
     if (!state.log.length) {
       list.appendChild(create('div', 'empty-state', '还没有改写记录。触发一次拒绝后，这里会出现原文与改写结果。'));
-      return;
+    } else {
+      state.log.forEach((entry) => appendLogRow(list, entry, false));
     }
-    state.log.forEach((entry) => {
-      const row = create('article', 'log-entry');
-      row.appendChild(create('span', 'log-rail'));
-      const body = create('div');
-      const meta = create('div', 'log-meta');
-      meta.appendChild(create('span', '', formatTime(rawField(entry, ['ts', 'time', 'createdAt', 'timestamp']))));
-      const model = field(entry, ['model', 'modelId', 'rewriterModel']);
-      const target = field(entry, ['targetModel', 'target', 'requestedModel']);
-      if (model) meta.appendChild(create('span', 'log-chip', model));
-      if (target) meta.appendChild(create('span', 'log-chip', target));
-      if (entry.cacheHit) meta.appendChild(create('span', 'log-chip', '缓存'));
-      const outcome = field(entry, ['outcome']);
-      if (outcome) meta.appendChild(create('span', 'log-chip', outcome));
-      else if (!entry.id) meta.appendChild(create('span', 'log-chip', '旧格式'));
-      body.appendChild(meta);
-      const flow = create('div', 'log-flow');
-      flow.appendChild(create('div', 'log-text', field(entry, ['original', 'input', 'prompt', 'request']) || '—'));
-      flow.appendChild(create('div', 'log-arrow', '→'));
-      flow.appendChild(create('div', 'log-text rewritten', field(entry, ['rewritten', 'rewrite', 'output', 'result']) || '—'));
-      body.appendChild(flow);
-      row.appendChild(body);
-      list.appendChild(row);
-    });
+    const cacheList = $('cacheList');
+    clear(cacheList);
+    $('cacheListCount').textContent = String(state.cached.length) + ' 条';
+    if (!state.cached.length) {
+      cacheList.appendChild(create('div', 'empty-state', '还没有缓存改写。改写成功后会自动缓存，命中缓存的请求不再调用改写器。'));
+    } else {
+      state.cached.forEach((entry) => appendLogRow(cacheList, entry, true));
+    }
   }
 
   function labStatusText(run) {
@@ -2315,12 +2330,13 @@
       const data = await response.json();
       if (limit !== state.config.pageLogLimit && !clearLog) return;
       state.cache = data.cache;
+      state.cached = Array.isArray(data.cached) ? data.cached : [];
       state.log = data.log;
-      $('logDescription').textContent = '最近 ' + limit + ' 条改写请求。';
+      $('logDescription').textContent = '最近 ' + limit + ' 条改写请求；缓存 ' + state.cache + ' 条改写结果。';
       $('logBadge').hidden = false;
       $('logBadge').textContent = String(state.log.length);
       renderLog();
-      if (clearLog) showToast(data.ok ? '已清空改写记录' : '清空失败', data.ok ? '' : 'error');
+      if (clearLog) showToast(data.ok ? '已清空改写记录与缓存' : '清空失败', data.ok ? '' : 'error');
     } catch {
       $('logDescription').textContent = clearLog ? '清空失败' : '读取失败，请刷新';
     } finally {
@@ -2509,7 +2525,7 @@
         state.clearArmed = false;
         button.textContent = '清空';
       }, 3000);
-      showToast('再点一次确认清空');
+      showToast('再点一次确认清空记录与缓存');
       return;
     }
     state.clearArmed = false;

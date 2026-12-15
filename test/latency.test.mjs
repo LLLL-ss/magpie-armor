@@ -101,13 +101,17 @@ test('a long silent reasoning wait emits SSE heartbeats before the first content
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
   const text = await response.text();
-  const heartbeat = text.match(/data: (\{[^\n]*"armor-heartbeat"[^\n]*\})/);
-  assert.ok(heartbeat, '等待正文时应发送 SSE 心跳事件');
-  const parsed = JSON.parse(heartbeat[1]);
+  const heartbeats = [...text.matchAll(/data: (\{[^\n]*"armor-heartbeat"[^\n]*\})/g)].map((match) => JSON.parse(match[1]));
+  assert.ok(heartbeats.length >= 2, '等待正文时应持续发送 SSE 心跳事件');
+  const parsed = heartbeats[0];
   assert.equal(parsed.object, 'chat.completion.chunk');
-  assert.equal(parsed.choices[0].delta.content, undefined);
+  assert.equal(typeof parsed.choices[0].delta.content, 'string');
+  assert.ok(parsed.choices[0].delta.content.length > 0, '首拍必须带非空正文占位，agent 才会把它计为事件');
   assert.equal(typeof parsed.choices[0].delta.reasoning_content, 'string');
   assert.ok(parsed.choices[0].delta.reasoning_content.length > 0, '占位必须非空才能穿过 Magpie 网关');
+  for (const later of heartbeats.slice(1)) {
+    assert.equal(later.choices[0].delta.content, undefined, '后续心跳不带正文占位，避免在答案里堆字符');
+  }
   assert.ok(text.indexOf('armor-heartbeat') < text.indexOf('"content":"Four"'), '心跳必须出现在真正正文之前');
   assert.doesNotMatch(text, /private thinking should stay hidden/);
   assert.match(text, /"content":"Four"/);
