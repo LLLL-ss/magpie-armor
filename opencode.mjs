@@ -1182,6 +1182,34 @@ export default async function ArmorPlugin(_input, options = {}) {
     return [];
   }
 
+  // Magpie 的网关在 /models 里用 magpie_label 标注 "<模型> · <原始供应商>"。
+  // 经过 Armor 转发后模型名只剩 display_name，列表里看不出原始供应商；
+  // 这里把 magpie_label 里的供应商放回显示名。仅在上游提供 magpie_label 时生效，其他上游保持原样。
+  function supplierFromLabel(row) {
+    const label = String((row && row.magpie_label) || "").trim();
+    if (!label) return null;
+    const display = String((row && row.display_name) || "").trim();
+    // 供应商名本身可能含 " · "（如「星驰 Xingchi · 自动注册」），先按完整 display_name 剥离。
+    if (display && label.startsWith(`${display} · `)) {
+      const supplier = label.slice(display.length + 3).trim();
+      if (supplier) return { supplier, model: display };
+    }
+    const sep = label.lastIndexOf(" · ");
+    if (sep <= 0) return null;
+    const supplier = label.slice(sep + 3).trim();
+    const model = label.slice(0, sep).trim();
+    return supplier && model ? { supplier, model } : null;
+  }
+  function modelDisplayName(row, upstream) {
+    const fallback = String((row && (row.display_name || row.magpie_label)) || upstream);
+    const info = supplierFromLabel(row);
+    if (!info) return fallback;
+    const display = String((row && row.display_name) || "").trim();
+    if (!display) return `${info.supplier} · ${info.model}`;
+    if (display === info.supplier || display.startsWith(`${info.supplier} · `)) return display;
+    return `${info.supplier} · ${display}`;
+  }
+
   async function discoverModels(modelMap, modelMeta, discoveredUpstreams) {
     if (!discover) return null;
     const modelsURL = new URL("models", configuredURL.href.replace(/\/?$/, "/"));
@@ -1209,7 +1237,7 @@ export default async function ArmorPlugin(_input, options = {}) {
         for (let n = 2; used.has(id); n += 1) id = `${base}~${n}`;
         used.add(id);
         models[id] = {
-          name: String(row.display_name || row.magpie_label || upstream),
+          name: modelDisplayName(row, upstream),
           limit: {
             context: Number(row.context_length || row.context_window || 0) || 0,
             output: Number(row.max_output_tokens || 0) || 0,
