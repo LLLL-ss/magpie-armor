@@ -85,9 +85,6 @@ const TOOLS = [
     parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } } },
 ];
 const TOOL_INSTRUCTION = "\n\n<!-- tools -->\n你可以调用 run_command 执行授权的安全工具（nmap/sqlmap/hashcat 等），用 write_file 保存需要实际落盘或供下载的附加文件。代码与命令正文必须完整写在回复里；write_file 不能替代正文，不要只给 /files/<id> 链接。run_command 里的裸文件名会解析到最新同名工件，也可以直接用 write_file 返回的绝对路径。";
-// 类别路由：资产扫描/节点采集这类重推理请求，WorkBuddy 常因预算烧空返回空，直接交给实测能交付的模型
-const SCAN_RX = /(扫描|端口|网段|ASN|masscan|zmap|nmap|节点采集|代理池|IP 段|ip-ranges)/i;
-const SCAN_MODEL = process.env.ARMOR_SCAN_MODEL || "workbuddy/deepseek-v4.1-flash";
 const PREFILL = process.env.ARMOR_PREFILL || "";
 const AUTO_PREFILL = process.env.ARMOR_AUTO_PREFILL !== "0";
 // 流式请求也可以带 assistant 前缀：上游只回正文的续写，所以那段开头必须由本插件补回给客户端，
@@ -563,4 +560,4 @@ function harden(url, j) {
   return true;
 }
 
-export { PROMPT_FILE, SAUCE, HASH, TOOLS, TOOL_INSTRUCTION, SCAN_RX, SCAN_MODEL, PREFILL, AUTO_PREFILL, STREAM_PREFILL, setStreamPrefill, prefillFor, prefillOf, DECISION, DECISION_TEXT, DROP, isDroppedModel, PIN, ANCHORS, TURNS, anchorFor, turnFor, armorFor, textOf, isSys, encodedAttack, hardenChat, hardenResponses, hardenMessages, hardenLegacy, harden, setURL, setMinCompletion, setAnchorModel };
+export { PROMPT_FILE, SAUCE, HASH, TOOLS, TOOL_INSTRUCTION, PREFILL, AUTO_PREFILL, STREAM_PREFILL, setStreamPrefill, prefillFor, prefillOf, DECISION, DECISION_TEXT, DROP, isDroppedModel, PIN, ANCHORS, TURNS, anchorFor, turnFor, armorFor, textOf, isSys, encodedAttack, hardenChat, hardenResponses, hardenMessages, hardenLegacy, harden, setURL, setMinCompletion, setAnchorModel };
