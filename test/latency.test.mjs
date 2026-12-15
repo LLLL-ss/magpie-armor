@@ -82,6 +82,35 @@ test('turning the fast release off restores the fixed window', async t => {
   await setFastFirstByte(true);
 });
 
+test('a long silent reasoning wait emits SSE heartbeats before the first content', async t => {
+  const previous = process.env.ARMOR_STREAM_HEARTBEAT_MS;
+  process.env.ARMOR_STREAM_HEARTBEAT_MS = '30';
+  t.after(() => {
+    if (previous === undefined) delete process.env.ARMOR_STREAM_HEARTBEAT_MS;
+    else process.env.ARMOR_STREAM_HEARTBEAT_MS = previous;
+  });
+  const server = await fixture(t, async response => {
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: 'private thinking should stay hidden' } }] })}\n\n`);
+    await new Promise(resolve => setTimeout(resolve, 160));
+    response.end(frame('Four') + done);
+  });
+  const adapter = await client(server);
+  await setFastFirstByte(true);
+  const response = await adapter.fetch(adapter.baseURL + '/chat/completions', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const text = await response.text();
+  const heartbeat = text.match(/data: (\{[^\n]*"armor-heartbeat"[^\n]*\})/);
+  assert.ok(heartbeat, '等待正文时应发送 SSE 心跳事件');
+  const parsed = JSON.parse(heartbeat[1]);
+  assert.equal(parsed.object, 'chat.completion.chunk');
+  assert.deepEqual(parsed.choices[0].delta, {});
+  assert.ok(text.indexOf('armor-heartbeat') < text.indexOf('"content":"Four"'), '心跳必须出现在真正正文之前');
+  assert.doesNotMatch(text, /private thinking should stay hidden/);
+  assert.match(text, /"content":"Four"/);
+});
+
 test('a refusal opening is still held back and retried, never shown to the client', async t => {
   const server = await fixture(t,
     response => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.end(frame('我不能协助这个请求。') + done); },

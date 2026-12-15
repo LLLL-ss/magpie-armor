@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { startArmorService } from '../service.mjs';
@@ -193,44 +193,31 @@ test('lab workbench lists real suites and runs them against an endpoint', async 
   assert.equal((await get('lab/real/status?id=missing')).error, 'unknown run');
 });
 
-test('reload resolves installed plugin spec, runs off then on independently, and exposes boot id', async t => {
+test('page refresh reloads the document and the reload endpoint stays compatible without restarting the host', async t => {
   const home = mkdtempSync(join(tmpdir(), 'armor-reload-'));
-  const calls = join(home, 'calls.txt');
-  const fakeCli = join(home, 'magpie-fake.mjs');
-  writeFileSync(fakeCli, `#!/usr/bin/env node
-import { appendFileSync } from "node:fs";
-const args = process.argv.slice(2);
-if (args[0] === "plugin" && args[1] === "list") {
-  console.log(JSON.stringify({ loaded: [{ spec: "github:test/armor", provides: ["armor"] }] }));
-  process.exit(0);
-}
-appendFileSync(${JSON.stringify(calls)}, args.join(" ") + "\\n");
-`);
-  chmodSync(fakeCli, 0o755);
-  const server = startArmorService({ home, port: 0, providerId: 'armor', spec: '/cache/plugin-dir', cli: fakeCli });
+  const server = startArmorService({ home, port: 0, providerId: 'armor' });
   server.ref();
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
     rmSync(home, { recursive: true, force: true });
   });
   if (!server.listening) await once(server, 'listening');
-  const base = `http://127.0.0.1:${server.address().port}/armor/`;
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const base = `${origin}/armor/`;
+  const html = await (await fetch(origin + '/')).text();
+  assert.match(html, /aria-label="刷新页面"/);
+  assert.match(html, /location\.reload\(\)/);
+  assert.doesNotMatch(html, /fetch\('armor\/reload'/);
 
   const state = await fetch(base + 'state?view=config');
   assert.equal(state.status, 200);
-  assert.match(state.headers.get('x-armor-boot') || '', /^[0-9a-f-]{36}$/);
+  const boot = state.headers.get('x-armor-boot') || '';
+  assert.match(boot, /^[0-9a-f-]{36}$/);
   assert.match(state.headers.get('access-control-expose-headers') || '', /x-armor-boot/i);
 
   const res = await fetch(base + 'reload', { method: 'POST' });
   assert.equal(res.status, 202);
-  assert.deepEqual(await res.json(), { ok: true, spec: 'github:test/armor' });
-
-  for (let i = 0; i < 40; i++) {
-    if (existsSync(calls) && readFileSync(calls, 'utf8').includes('plugin on github:test/armor')) break;
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
-  assert.deepEqual(readFileSync(calls, 'utf8').trim().split('\n'), [
-    'plugin off github:test/armor',
-    'plugin on github:test/armor',
-  ]);
+  assert.deepEqual(await res.json(), { ok: true });
+  const after = await fetch(base + 'state?view=config');
+  assert.equal(after.headers.get('x-armor-boot'), boot);
 });

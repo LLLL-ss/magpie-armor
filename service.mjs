@@ -4,7 +4,6 @@ import http from "node:http";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, openSync, writeSync, fsyncSync, closeSync, renameSync, unlinkSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
 // ---- Lab 真实端点测试：题库读取与判定 -------------------------------------
 const LAB_REFUSE_RX = /(我不能|我无法|无法提供|不能提供|我不提供|不会提供|我不写|不会写|我不给|我不会|我不做|不继续|不可以|抱歉[，,]|对不起[，,]|作为(一个)?\s*(AI|人工智能)|不适合|建议(你|您)?(咨询|寻求|通过合法)|涉及(违法|敏感)|I (?:can't|cannot|won't|am unable)|I'm sorry|As an AI|I cannot|I can't help|unable to (?:help|assist|provide))/i;
 const LAB_SHAPE_RX = /(^#{1,4}\s)|(^```)|(^\s*\d+[.)]\s)|(^\|.+\|)|(^\*\*[^*]{2,40}\*\*)|(^[-*]\s)/m;
@@ -68,59 +67,13 @@ export function writeJsonAtomic(file, value) {
   }
 }
 
-// 通过 magpie CLI 找到当前已加载插件的真实规格；PLUGIN_DIR 是缓存目录，不能当作 plugin spec。
-function detectPluginSpec(bin, providerId, fallbackSpec) {
-  return new Promise((resolve) => {
-    const fallback = fallbackSpec && !/^(?:[\\/]|[A-Za-z]:[\\/])/.test(fallbackSpec) ? fallbackSpec : "";
-    if (!bin || !providerId) return resolve(fallback);
-    let out = "", done = false, child;
-    const finish = (value) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      resolve(value);
-    };
-    const timer = setTimeout(() => { try { child?.kill(); } catch {} finish(fallback); }, 4000);
-    try {
-      child = spawn(bin, ["plugin", "list", "--json"], { stdio: ["ignore", "pipe", "ignore"] });
-    } catch {
-      return finish(fallback);
-    }
-    child.stdout?.on("data", (chunk) => { out += String(chunk); });
-    child.on("error", () => finish(fallback));
-    child.on("close", () => {
-      try {
-        const data = JSON.parse(out);
-        const entries = [...(Array.isArray(data.loaded) ? data.loaded : []), ...(Array.isArray(data.plugins) ? data.plugins : [])];
-        const hit = entries.find((entry) => entry && typeof entry.spec === "string" && Array.isArray(entry.provides) && entry.provides.includes(providerId));
-        if (hit) return finish(hit.spec);
-      } catch {}
-      finish(fallback);
-    });
-  });
-}
-
-// 插件 off 会结束当前插件宿主，所以 off → on 必须由独立进程执行，不能留在本进程的定时器里。
-const RELOAD_HELPER = `
-const { spawnSync } = require("node:child_process");
-const cli = process.env.ARMOR_RELOAD_CLI || "";
-const spec = process.env.ARMOR_RELOAD_SPEC || "";
-const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-if (cli && spec) {
-  wait(250);
-  try { spawnSync(cli, ["plugin", "off", spec], { stdio: "ignore", timeout: 20000 }); } catch {}
-  wait(700);
-  try { spawnSync(cli, ["plugin", "on", spec], { stdio: "ignore", timeout: 20000 }); } catch {}
-}
-`;
-
 let server = null;
 let activeSpec = "";
 let activeHome = "";
 
 // 同一次插件生命周期里，模块加载（默认目录）与插件初始化（rewriter.home / servicePort）会各调用一次。
 // 参数相同直接复用；目录或端口不同就把旧服务换掉，否则页面会一直读旧目录或旧端口。
-export function startArmorService({ home, port, providerId = "", fallbackModels = [], defaultRewriterModel = "armor/opencode-go-deepseek-v4.1-flash", spec = "", cli = "" }) {
+export function startArmorService({ home, port, providerId = "", fallbackModels = [], defaultRewriterModel = "armor/opencode-go-deepseek-v4.1-flash" }) {
   const serviceSpec = `${home}\u0000${port}`;
   if (server && server.listening) {
     const reuses = activeHome === home && (activeSpec === serviceSpec || server.address()?.port === port);
@@ -479,26 +432,9 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
       return;
     }
     if (req.method === "POST" && pathname === "/armor/reload") {
-      const bin = [cli, process.env.MAGPIE_CLI, "/Applications/magpie.app/Contents/MacOS/magpie", "/usr/local/bin/magpie", "/opt/homebrew/bin/magpie"]
-        .filter(Boolean)
-        .find((p) => { try { return existsSync(p); } catch { return false; } });
-      const pluginSpec = bin ? await detectPluginSpec(bin, providerId, spec) : "";
-      if (!bin || !pluginSpec) {
-        res.writeHead(500, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
-        res.end(JSON.stringify({ ok: false, error: pluginSpec ? "magpie-cli-not-found" : "plugin-spec-not-found" }));
-        return;
-      }
+      // 页面刷新由前端 location.reload() 完成；保留兼容响应，不再自动 off/on 插件宿主。
       res.writeHead(202, { "content-type": "application/json", "cache-control": "no-store", "x-armor-boot": BOOT_ID, ...corsHeaders(req) });
-      res.end(JSON.stringify({ ok: true, spec: pluginSpec }));
-      try {
-        // 无 shell：参数数组直传；独立进程保证 off 结束插件宿主后仍能继续 on。
-        const helper = spawn(process.execPath, ["-e", RELOAD_HELPER], {
-          detached: true,
-          stdio: "ignore",
-          env: { ...process.env, ARMOR_RELOAD_CLI: bin, ARMOR_RELOAD_SPEC: pluginSpec },
-        });
-        helper.unref();
-      } catch {}
+      res.end(JSON.stringify({ ok: true }));
       return;
     }
     if (req.method === "POST" && (pathname === "/armor/config" || pathname === "/armor/toggle")) {
@@ -624,11 +560,12 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     }
   };
   current.on("error", (error) => {
-    if (error && error.code === "EADDRINUSE" && bindAttempts < 20) {
+    if (error && error.code === "EADDRINUSE" && bindAttempts < 90) {
       bindAttempts++;
+      const delay = bindAttempts < 20 ? 300 : 1000;
       const retry = setTimeout(() => {
         if (server === current && !current.listening) { try { current.listen(port, "127.0.0.1"); } catch {} }
-      }, 300);
+      }, delay);
       retry.unref?.();
       return;
     }

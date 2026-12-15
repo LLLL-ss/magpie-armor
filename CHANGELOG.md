@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.24 — 刷新页面不再重启插件宿主 + 长等待流式心跳
+
+- **页面刷新改为直接整页刷新**：点击右上角「刷新页面」保存配置后调用 `location.reload()`，不再自动执行 `plugin off/on`，避免旧插件宿主退出慢导致 3430 页面服务无法绑定、页面卡在「重载中」或需要退出 Magpie。0.3.23 的自动重载思路在真实页面上复现了端口竞争问题，本版移除该路径。
+- **流式首个事件心跳**：等待模型思考、正文尚未产生时，每 4 秒发送一个空增量 SSE 事件（`delta: {}`，`id: armor-heartbeat`），避免客户端长时间显示「waiting for the first event」并触发重试；正文提交后停止心跳，不泄露 reasoning。
+- 延长页面服务 `EADDRINUSE` 重试窗口，旧宿主延迟释放端口时新宿主仍能自动接管。
+- `/armor/reload` 保留兼容响应但不再自动重启插件宿主。
+- 测试覆盖：页面整页刷新、SSE 心跳先于正文出现且不泄露思考内容；完整测试 76/76 通过。
+
 ## 0.3.23 — 修复插件页重载按钮不生效、不刷新页面
 
 - **修复重载规格**：`POST /armor/reload` 原本把插件缓存目录 `PLUGIN_DIR` 传给 `magpie plugin off/on`，CLI 报 `no plugin` 导致插件未真正重启；现在先通过 `magpie plugin list --json` 按 `provides: ["armor"]` 解析实际安装规格，再执行重载。

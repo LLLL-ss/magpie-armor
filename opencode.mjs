@@ -566,15 +566,21 @@ function streamResponse(ctx, base) {
   let rewriteTried = false;
   let releaseTimer = null;
   let finalOutcome = "";
+  const heartbeatMs = Math.max(10, Number(process.env.ARMOR_STREAM_HEARTBEAT_MS) || 4000);
   const finish = (outcome) => {
     if (finalOutcome) return;
     finalOutcome = outcome;
     ctx.finishRewrite?.(outcome);
   };
   const clearRelease = () => { if (releaseTimer) { clearTimeout(releaseTimer); releaseTimer = null; } };
+  let closed = false;
+  let committed = false;
+  let heartbeatTimer = null;
+  const stopHeartbeat = () => {
+    if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+  };
   const stream = new ReadableStream({
     async start(controller) {
-      let closed = false;
       // 客户端是否已经收到过真正的 SSE 终止帧。按整帧匹配（行首行尾都锚定），
       // 正文里出现的 [DONE] 不算；也不在热路径上把每个数据块再解码、复制一遍。
       let doneForwarded = false;
@@ -584,12 +590,26 @@ function streamResponse(ctx, base) {
         if (typeof text === "string" && DONE_FRAME_RX.test(text)) doneForwarded = true;
         send(text);
       };
+      // 上游推理阶段可能几十秒没有正文。空增量帧不泄露思考内容，也能让客户端的首个 SSE 事件计时器保持正常。
+      const heartbeatFrame = () => `data: ${JSON.stringify({
+        id: "armor-heartbeat",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: activeModel,
+        choices: [{ index: 0, delta: {}, finish_reason: null }],
+      })}\n\n`;
+      heartbeatTimer = setInterval(() => {
+        if (closed || committed) { stopHeartbeat(); return; }
+        send(heartbeatFrame());
+      }, heartbeatMs);
+      heartbeatTimer.unref?.();
       // 上游可能在发完正文后直接断流而不发 [DONE]，客户端会一直等。
       // close 时兜底补一个，且只补一次。客户端已经取消流时 enqueue/close 会抛错，
       // 这里必须先落标志再兜底，否则收尾会反复抛 TypeError。
       const close = () => {
         if (closed) return;
         closed = true;
+        stopHeartbeat();
         clearRelease();
         try { if (!doneForwarded) controller.enqueue(Buffer.from("data: [DONE]\n\n")); } catch {}
         try { controller.close(); } catch {}
@@ -641,7 +661,6 @@ function streamResponse(ctx, base) {
         const buffered = [];
         const scan = sseReader();
         let held = 0;
-        let committed = false;
         let stalled = false;
         let canaryTail = "";
         let sanitizeCarry = "";
@@ -725,6 +744,7 @@ function streamResponse(ctx, base) {
         const commit = () => {
           if (committed) return;
           committed = true;
+          stopHeartbeat();
           clearRelease();
           if (ctx.showRewrite && ctx.rewriteText) send(prefillFrame(`[改写] ${ctx.rewriteText}\n\n---\n\n`));
           else if (ctx.showRewrite && ctx.appliedRewrite) send(prefillFrame(`[改写] ${ctx.appliedRewrite}\n\n---\n\n`));
@@ -869,6 +889,11 @@ function streamResponse(ctx, base) {
         forward(`data: ${JSON.stringify({ error: { message: "armor upstream: " + error.message } })}\n\ndata: [DONE]\n\n`);
         close();
       }
+    },
+    cancel() {
+      closed = true;
+      stopHeartbeat();
+      clearRelease();
     },
   });
   return new Response(stream, {

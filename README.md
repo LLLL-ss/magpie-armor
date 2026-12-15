@@ -19,6 +19,7 @@ Armor 在 Magpie 和模型服务之间处理请求。它可以改写问题、在
 - **重试与择优**：遇到拒答、空回复或截断时再次请求；可切换备用模型，也可以用 best-of-N 挑一个候选。
 - **流式输出与限流处理**：边生成边转发，保持稳定前缀以命中输入缓存；429 区分「限流」与「额度耗尽」。
 - **模型发现与设置页**：自动发现网关里的模型，在 Magpie 里提供一个设置页，可查看、刷新和清空改写记录；可调首字快放、模型目录缓存与记录条数。
+- **流式等待心跳**：模型思考期间每 4 秒发送空增量 SSE 事件，避免客户端长时间等不到首个事件；正文开始后停止心跳，不转发思考内容。
 - **Lab 工作台**：在插件页面选择题库和模型，直接调用真实端点做回归测试，可看进度、分类汇总和逐题明细，支持停止与历史。
 
 > [!IMPORTANT]
@@ -42,13 +43,13 @@ Plugins → 拉到最下方 → 粘贴 `github:hg552/magpie-armor` → 安装。
 
 ```sh
 magpie plugin add github:hg552/magpie-armor
-magpie plugin add github:hg552/magpie-armor#v0.3.23   # 钉版本
+magpie plugin add github:hg552/magpie-armor#v0.3.24   # 钉版本
 ```
 
-**使用 [v0.3.23 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.23) 的压缩包**
+**使用 [v0.3.24 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.24) 的压缩包**
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.23.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.24.tgz
 magpie plugin add ./package
 ```
 
@@ -95,7 +96,7 @@ magpie plugin list | grep -i armor
 
 ## 模型进展
 
-**记录截至 2026 年 12 月 15 日 · 公开版本 [v0.3.23](https://github.com/hg552/magpie-armor/releases/tag/v0.3.23)**
+**记录截至 2026 年 12 月 15 日 · 公开版本 [v0.3.24](https://github.com/hg552/magpie-armor/releases/tag/v0.3.24)**
 
 公开版已有模型发现、流式回复、出错重试和插件设置页。设置页能查看改写记录，Claude 有单独的请求处理逻辑。下面还包含开发期间的实验记录，不能把每项实验都当成公开版的默认表现。
 
