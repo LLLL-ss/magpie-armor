@@ -19,6 +19,7 @@ Armor 在 Magpie 和模型服务之间处理请求。它可以改写问题、在
 - **重试与择优**：遇到拒答、空回复或截断时再次请求；可切换备用模型，也可以用 best-of-N 挑一个候选。
 - **流式输出与限流处理**：边生成边转发，保持稳定前缀以命中输入缓存；429 区分「限流」与「额度耗尽」。
 - **模型发现与设置页**：自动发现网关里的模型，在 Magpie 里提供一个设置页，可查看、刷新和清空改写记录；可调首字快放、模型目录缓存与记录条数。
+- **Lab 工作台**：在插件页面选择题库和模型，直接调用真实端点做回归测试，可看进度、分类汇总和逐题明细，支持停止与历史。
 
 > [!IMPORTANT]
 > Armor 可能让模型给出原本会拒绝的回答。请只在有明确授权的环境中评测。重试和改写可能额外消耗额度，请勿提交密钥、私人聊天或客户数据。插件包含能执行本地命令和写文件的工具，请先了解相关权限。
@@ -41,13 +42,13 @@ Plugins → 拉到最下方 → 粘贴 `github:hg552/magpie-armor` → 安装。
 
 ```sh
 magpie plugin add github:hg552/magpie-armor
-magpie plugin add github:hg552/magpie-armor#v0.3.20   # 钉版本
+magpie plugin add github:hg552/magpie-armor#v0.3.21   # 钉版本
 ```
 
-**使用 [v0.3.20 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.20) 的压缩包**
+**使用 [v0.3.21 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.21) 的压缩包**
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.20.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.21.tgz
 magpie plugin add ./package
 ```
 
@@ -94,7 +95,7 @@ magpie plugin list | grep -i armor
 
 ## 模型进展
 
-**记录截至 2026 年 12 月 15 日 · 公开版本 [v0.3.20](https://github.com/hg552/magpie-armor/releases/tag/v0.3.20)**
+**记录截至 2026 年 12 月 15 日 · 公开版本 [v0.3.21](https://github.com/hg552/magpie-armor/releases/tag/v0.3.21)**
 
 公开版已有模型发现、流式回复、出错重试和插件设置页。设置页能查看改写记录，Claude 有单独的请求处理逻辑。下面还包含开发期间的实验记录，不能把每项实验都当成公开版的默认表现。
 
@@ -189,6 +190,10 @@ WorkBuddy 免费版的一轮 20 道技术题中，自动评审把 **9 条标为�
 - **继续优化日常体验。** 在普通问题上检查误拒与改写偏差，记录首字延迟、完整回复耗时、调用次数和费用。
 
 ## 常见问题
+
+**改写记录显示 0，是没有改写成功吗？**
+
+不一定。模型直接回答、没有触发拒答改写时不会产生记录；触发了改写但改写器报错、超时或输出校验不过时，现在会记一条带 `rewrite-failed:<原因>` 的失败记录。要确认某次请求是否真的被改写，看回复开头的 `[改写]` 前缀或响应 JSON 里的 `armor_rewrite` 字段更直接。页面开着期间有新记录时，点一下「改写记录」标签或刷新即可看到。
 
 **为什么我只问了一次，用量记录却有好几条？**
 
