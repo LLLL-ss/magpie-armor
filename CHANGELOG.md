@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.23 — 修复插件页重载按钮不生效、不刷新页面
+
+- **修复重载规格**：`POST /armor/reload` 原本把插件缓存目录 `PLUGIN_DIR` 传给 `magpie plugin off/on`，CLI 报 `no plugin` 导致插件未真正重启；现在先通过 `magpie plugin list --json` 按 `provides: ["armor"]` 解析实际安装规格，再执行重载。
+- **修复进程生命周期**：off → 等待 700ms → on 改由 detached 独立进程顺序执行，插件宿主被 off 终止后仍能继续 on。
+- **重载成功后整页刷新**：服务实例生成随机启动标识并经 `x-armor-boot` 响应头暴露；页面点击重载后等待新启动标识出现，再调用 `location.reload()` 加载新的页面资源，不再只刷新配置。
+- **修正失败反馈**：找不到插件规格直接返回错误；30 秒内未出现新实例显示超时，不再错误提示「Armor 已重载」。
+- 新增回归测试覆盖规格解析、off/on 顺序和启动标识响应头；完整测试 75/75 通过。
+
 ## 0.3.22 — 修复选中模型不触发拒答改写
 
 - 修复目标模型匹配：页面勾选的生效模型保存为连字符 ID（`opencode-go-claude-haiku-5-5`），运行时 Magpie 传入解析后的斜杠 ID（`opencode-go/claude-haiku-5-5`），`cfgTargets` 比较失败导致改写开关开启、模型已选中、上游拒答时仍不触发改写、改写记录始终为 0 的问题。
