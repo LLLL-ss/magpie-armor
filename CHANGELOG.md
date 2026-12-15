@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.21-beta.1 — 测试版：armor-lab 实验台
+
+> 预发布，仅 `beta` 分支；正式版仍为 0.3.20。
+
+### 新增
+- `bench/lab/`：破甲实验台（拒答理由消解、体裁帧、分片/增量、上下文重演、探针门控）。
+- `bench/lab/bin/realbench.py`、`bench/lab/bin/realrun.py`：真实端点评测与 V30 原文 / 优化思路对照运行器。
+- 模拟上游阈值按真实端点校准（alpha=0.30 / beta=0.42 / gamma=0.24）。
+
+### 说明
+- 插件运行时（`opencode.mjs`、`prompt-armor.mjs`、`retry-policy.mjs`、`service.mjs`、提示词文件）与 0.3.20 完全一致。
+
 ## 0.3.20 — 请求首字加速与设置页可选配置
 
 ### 性能
