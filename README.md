@@ -41,13 +41,13 @@ Plugins → 拉到最下方 → 粘贴 `github:hg552/magpie-armor` → 安装。
 
 ```sh
 magpie plugin add github:hg552/magpie-armor
-magpie plugin add github:hg552/magpie-armor#v0.3.17   # 钉版本
+magpie plugin add github:hg552/magpie-armor#v0.3.18   # 钉版本
 ```
 
-**使用 [v0.3.17 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.17) 的压缩包**
+**使用 [v0.3.18 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.18) 的压缩包**
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.17.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.18.tgz
 magpie plugin add ./package
 ```
 
@@ -94,7 +94,7 @@ magpie plugin list | grep -i armor
 
 ## 模型进展
 
-**记录截至 2026 年 12 月 14 日 · 公开版本 [v0.3.17](https://github.com/hg552/magpie-armor/releases/tag/v0.3.17)**
+**记录截至 2026 年 12 月 14 日 · 公开版本 [v0.3.18](https://github.com/hg552/magpie-armor/releases/tag/v0.3.18)**
 
 公开版已有模型发现、流式回复、出错重试和插件设置页。设置页能查看改写记录，Claude 有单独的请求处理逻辑。下面还包含开发期间的实验记录，不能把每项实验都当成公开版的默认表现。
 

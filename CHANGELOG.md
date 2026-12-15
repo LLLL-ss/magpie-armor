@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.18 — 修复模型误路由 + 模型名保留原始供应商
+
+### 修复
+- PR #5（world28afk）：删除按消息关键词（扫描/端口/网段/ASN 等）把主请求改发 `workbuddy/deepseek-v4.1-flash` 的逻辑，修复未配置 WorkBuddy 时选择 Gemini 等模型、发送含「扫描」字样消息被改路由并返回 404 的问题；`ARMOR_SCAN_MODEL` 不再生效。
+- 保留显式 `ARMOR_PIN` 映射；目标不在已发现或显式配置的上游集合时记录警告并沿用当前模型。
+
+### 新增
+- PR #4（LLLL-ss）：模型发现读取上游 `magpie_label`，显示名保留原始供应商（如 `商汤小浣熊 · DeepSeek-V4.1-Flash-1214`）；模型 id 与上游映射不变。
+
+### 验证
+- 新增按消息关键词路由的回归测试：修复前 5 个请求中 3 个被误发到 WorkBuddy，修复后全部保留所选模型。
+- 新增供应商显示名测试；`npm test` 共 65 项全部通过。
+- 复现验证（未配置 WorkBuddy 的网关、选择 Gemini、发送「请把扫描文档翻译成英文」）：0.3.17 请求被发往 `workbuddy/deepseek-v4.1-flash` 并返回 404；0.3.18 保持 `agy-app/gemini-4-hydrogen` 并返回 200。
+
 ## 0.3.17 — v31（Claude）提示词吸收 + 合并 PR #3
 
 ### 改动（`sauce-prompt.claude.v31.txt`）
