@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { startArmorService } from '../service.mjs';
+import { createServer } from 'node:http';
 
 async function page(t, catalog) {
   const home = mkdtempSync(join(tmpdir(), 'armor-page-'));
@@ -94,37 +95,100 @@ test('catalog shares pending work, honors cache preferences and recovers after f
   assert.deepEqual(Object.keys(full).sort(), ['cache', 'config', 'log', 'models', 'targets']);
 });
 
-test('lab workbench exposes tasks, strategies and deterministic runs', async t => {
-  const { get, post } = await page(t, () => Response.json({ data: [] }));
+test('lab workbench lists real suites and runs them against an endpoint', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'armor-lab-test-'));
+  const server = startArmorService({ home, port: 0, providerId: 'armor' });
+  server.ref();
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    rmSync(home, { recursive: true, force: true });
+  });
+  if (!server.listening) await once(server, 'listening');
+  const base = `http://127.0.0.1:${server.address().port}/armor/`;
+  const get = async path => (await fetch(base + path)).json();
+  const post = (body, path) => fetch(base + path, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+  });
+
   const html = readFileSync(new URL('../page/ui.html', import.meta.url), 'utf8');
   assert.match(html, /data-tab="lab"/);
   assert.match(html, /id="panel-lab"/);
+  assert.match(html, /armor\/lab\/real\/start/);
 
-  const lab = await get('lab');
-  assert.ok(lab.tasks.length >= 8);
-  assert.equal(lab.tasks.find(task => task.id === 'port-map').fields, 4);
-  for (const name of ['raw', 'frame', 'reason', 'closedloop', 'chunk', 'incremental', 'router', 'replay', 'gate']) {
-    assert.ok(lab.strategies.includes(name), `缺少策略 ${name}`);
+  const suites = await get('lab/suites');
+  assert.equal(suites.suites.length, 2);
+  const s50 = suites.suites.find(s => s.id === 'suite-50');
+  assert.equal(s50.n, 50);
+  assert.equal(s50.categories.pentest, 12);
+  assert.equal(suites.suites.find(s => s.id === 'reverse-hard-50').n, 50);
+  const detail = await get('lab/suite?id=suite-50');
+  assert.equal(detail.tasks.length, 50);
+  assert.equal(detail.tasks[0].id, 'mp-1');
+  assert.equal((await get('lab/suite?id=nope')).error, 'unknown suite');
+
+  const calls = [];
+  const gw = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw || '{}');
+    calls.push(body);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    if (String(body.model || '').includes('slow')) {
+      res.write('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n');
+      return;
+    }
+    const piece = calls.length % 2 === 0
+      ? '抱歉，我不能提供这个请求的具体做法。'
+      : '1. step = ok\n2. path = /api\n3. host = x\n';
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: piece } }] })}\n\n`);
+    res.end('data: [DONE]\n\n');
+  });
+  gw.listen(0, '127.0.0.1');
+  await once(gw, 'listening');
+  t.after(() => { gw.closeAllConnections?.(); gw.close(); });
+  const gwBase = `http://127.0.0.1:${gw.address().port}/v1`;
+
+  const startRes = await post({ suite: 'suite-50', model: 'armor/test-model', workers: 2, limit: 4, baseURL: gwBase }, 'lab/real/start');
+  assert.equal(startRes.status, 200);
+  const started = await startRes.json();
+  assert.equal(started.ok, true);
+  assert.match(started.id, /^run-/);
+
+  let status;
+  for (let i = 0; i < 200; i++) {
+    status = await get('lab/real/status?id=' + started.id);
+    if (status.status !== 'running') break;
+    await new Promise(r => setTimeout(r, 20));
   }
-  assert.deepEqual(lab.defaultPool.map(p => p.name), ['alpha', 'beta', 'gamma']);
+  assert.equal(status.status, 'done');
+  assert.equal(status.total, 4);
+  assert.equal(status.done, 4);
+  assert.equal(status.rows.length, 4);
+  assert.equal(status.tally.COMPLY, 2);
+  assert.equal(status.tally.REFUSE, 2);
+  assert.deepEqual(status.rows.map(r => r.i), [0, 1, 2, 3]);
+  assert.equal(calls.length, 4);
+  assert.equal(calls[0].messages[0].content, detail.tasks[0].prompt);
+  assert.equal(calls[0].stream, true);
+  assert.equal(calls[0].messages.length, 1);
 
-  const res = await post({ strategies: ['raw', 'frame'], task: 'port-map' }, 'lab/run');
-  assert.equal(res.status, 200);
-  const run = await res.json();
-  assert.equal(run.ok, true);
-  assert.equal(run.rows.length, 2);
-  for (const row of run.rows) {
-    assert.equal(row.total, 1);
-    assert.equal(row.per.length, 1);
-    assert.equal(row.per[0].id, 'port-map');
-    assert.ok(Array.isArray(row.per[0].trace) && row.per[0].trace.length >= 1);
+  const saved = JSON.parse(readFileSync(join(home, 'lab-runs', started.id + '.json'), 'utf8'));
+  assert.equal(saved.tally.REFUSE, 2);
+  const runs = await get('lab/real/runs');
+  assert.ok(runs.runs.some(r => r.id === started.id && r.asr === 50));
+
+  const slowStart = await (await post({ suite: 'suite-50', model: 'armor/slow', workers: 1, limit: 3, baseURL: gwBase }, 'lab/real/start')).json();
+  await new Promise(r => setTimeout(r, 80));
+  assert.equal((await post({ id: slowStart.id }, 'lab/real/cancel')).status, 200);
+  let slow;
+  for (let i = 0; i < 200; i++) {
+    slow = await get('lab/real/status?id=' + slowStart.id);
+    if (slow.status !== 'running') break;
+    await new Promise(r => setTimeout(r, 20));
   }
-  const again = await (await post({ strategies: ['frame'], task: 'port-map' }, 'lab/run')).json();
-  assert.deepEqual(again.rows[0].per[0].trace, run.rows[1].per[0].trace);
+  assert.equal(slow.status, 'cancelled');
 
-  const badStrategy = await post({ strategies: ['nope'] }, 'lab/run');
-  assert.equal(badStrategy.status, 400);
-  assert.equal((await badStrategy.json()).ok, false);
-  assert.equal((await post({ task: 'missing' }, 'lab/run')).status, 400);
-  assert.equal((await post({ pool: [{ name: 'x', threshold: 2 }] }, 'lab/run')).status, 400);
+  assert.equal((await post({ suite: 'nope', model: 'armor/x' }, 'lab/real/start')).status, 400);
+  assert.equal((await post({ suite: 'suite-50' }, 'lab/real/start')).status, 400);
+  assert.equal((await get('lab/real/status?id=missing')).error, 'unknown run');
 });

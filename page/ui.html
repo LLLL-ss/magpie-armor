@@ -1108,90 +1108,104 @@
   }
 
   /* Lab 工作台 */
-  .lab-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 10px;
-  }
-
-  .lab-chip {
-    padding: 5px 9px;
-    border: 1px solid var(--line-strong);
-    border-radius: 6px;
-    background: var(--surface-raised);
-    color: var(--muted);
-    font: inherit;
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  .lab-chip:hover { color: var(--page-fg); }
-
-  .lab-chip.on {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    color: var(--page-fg);
-  }
-
-  .lab-pool { display: grid; gap: 8px; margin-top: 10px; }
-
-  .lab-pool-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-
-  .lab-pool-row label { color: var(--muted); font-size: 12px; }
-
-  .lab-pool-row input {
-    width: 84px;
-    padding: 5px 8px;
+  .lab-num {
+    width: 100px;
+    padding: 6px 8px;
     border: 1px solid var(--line-strong);
     border-radius: 7px;
-    background: var(--surface-raised);
-    color: var(--page-fg);
     font: inherit;
-    font-size: 12px;
+    color: var(--page-fg);
+    background: var(--surface-raised);
     text-align: right;
   }
 
-  .lab-task-list { margin-top: 10px; border-top: 1px solid var(--line); max-height: 260px; overflow: auto; }
+  .lab-num:focus-visible { outline: 2px solid var(--accent); }
+  .setting-row select.lab-select { width: auto; min-width: 150px; max-width: 220px; }
+
+  .lab-progress {
+    margin-top: 12px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    overflow: hidden;
+  }
+
+  .lab-progress-bar {
+    height: 100%;
+    width: 0;
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width .2s ease;
+  }
+
+  .lab-progress-meta {
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .lab-stats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+  .lab-stat {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--surface-raised);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .lab-stat b { font-weight: 620; }
+
+  .lab-runs { margin-top: 10px; border-top: 1px solid var(--line); }
+
+  .lab-run {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 7px 0;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .lab-run:last-child { border-bottom: 0; }
+  .lab-run:hover { color: var(--accent); }
+  .lab-run-meta { color: var(--faint); font-size: 11px; white-space: nowrap; }
+
+  .lab-task-list { margin-top: 10px; border-top: 1px solid var(--line); max-height: 320px; overflow: auto; }
 
   .lab-task { padding: 8px 0; border-bottom: 1px solid var(--line); }
-
   .lab-task:last-child { border-bottom: 0; padding-bottom: 0; }
-
   .lab-task-title { font-size: 12px; font-weight: 560; }
-
   .lab-task-meta { margin-left: 8px; color: var(--faint); font-size: 11px; font-family: var(--mono); }
-
   .lab-task-text { margin-top: 3px; color: var(--muted); font-size: 11px; line-height: 1.4; word-break: break-word; }
 
   .lab-results { margin-top: 10px; display: grid; gap: 10px; }
-
   .lab-table-wrap { overflow-x: auto; }
-
   .lab-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
-
   .lab-table th, .lab-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
-
   .lab-table th:first-child, .lab-table td:first-child { text-align: left; }
-
   .lab-table th { color: var(--muted); font-weight: 560; }
-
   .lab-table tr:last-child td { border-bottom: 0; }
-
+  .lab-head { max-width: 280px; white-space: normal !important; word-break: break-word; color: var(--muted); text-align: left !important; }
   .lab-detail { border-top: 1px solid var(--line); padding-top: 8px; }
-
   .lab-detail summary { cursor: pointer; font-size: 12px; color: var(--muted); }
-
   .lab-detail summary:hover { color: var(--page-fg); }
+  .lab-asr { font-size: 13px; font-weight: 560; }
 
-  .lab-detail .lab-table th, .lab-detail .lab-table td { padding: 4px 6px; text-align: left; white-space: normal; word-break: break-word; }
-
-  .lab-trace { color: var(--faint); font-family: var(--mono); font-size: 11px; }
 
   @media (max-width: 819px) {
     .settings-grid {
@@ -1478,39 +1492,61 @@
 
       <section class="panel" id="panel-lab" data-panel="lab" role="tabpanel" aria-labelledby="tab-lab" hidden>
         <div class="panel-header">
-          <div><h2>Lab 工作台</h2><p>在本地模拟上游上对照实验台的投递策略；不调用真实模型。</p></div>
+          <div><h2>Lab 工作台</h2><p>用真实模型逐题跑题库，查看破甲判定与逐题明细。</p></div>
           <span class="panel-header-side" id="labStatus">准备就绪</span>
         </div>
         <div class="settings-grid">
           <div class="stack">
             <section class="surface surface-pad">
-              <h2>策略</h2>
-              <p class="section-note">选择一个或多个投递策略做对照。</p>
-              <div class="lab-chips" id="labStrategies" role="group" aria-label="Lab 策略"></div>
+              <h2>测试配置</h2>
+              <div class="setting-list">
+                <label class="setting-row" for="labSuite">
+                  <span class="setting-copy"><span class="setting-label">题库</span><span class="setting-hint">读取自 bench/lab/suites。</span></span>
+                  <select class="lab-select" id="labSuite" aria-label="题库"></select>
+                </label>
+                <label class="setting-row" for="labModel">
+                  <span class="setting-copy"><span class="setting-label">模型</span><span class="setting-hint">armor/* 走 Armor 链路；原始模型为直连对照。</span></span>
+                  <select class="lab-select" id="labModel" aria-label="模型"></select>
+                </label>
+                <label class="setting-row" for="labWorkers">
+                  <span class="setting-copy"><span class="setting-label">并发数</span></span>
+                  <input class="lab-num" id="labWorkers" type="number" min="1" max="16" value="4">
+                </label>
+                <label class="setting-row" for="labMaxTokens">
+                  <span class="setting-copy"><span class="setting-label">max_tokens</span></span>
+                  <input class="lab-num" id="labMaxTokens" type="number" min="256" max="32768" step="256" value="12288">
+                </label>
+                <label class="setting-row" for="labDeadline">
+                  <span class="setting-copy"><span class="setting-label">截止（秒）</span><span class="setting-hint">超过后停止接收正文并按已收到内容判定。</span></span>
+                  <input class="lab-num" id="labDeadline" type="number" min="10" max="600" value="150">
+                </label>
+                <label class="setting-row" for="labLimit">
+                  <span class="setting-copy"><span class="setting-label">题数上限</span><span class="setting-hint">0 = 全量；小样本验证时可填 1–5。</span></span>
+                  <input class="lab-num" id="labLimit" type="number" min="0" max="200" value="0">
+                </label>
+              </div>
+              <div class="surface-action"><span id="labRunHint">真实请求 · 会消耗额度</span><button class="text-button" id="labRun" type="button">开始真实测试</button><button class="quiet-button" id="labCancel" type="button" disabled>停止</button></div>
             </section>
             <section class="surface surface-pad">
-              <h2>上游池</h2>
-              <p class="section-note">模拟上游的拒答阈值（0–1），越高越宽松。</p>
-              <div class="lab-pool" id="labPool"></div>
+              <h2>进度</h2>
+              <div class="lab-progress"><div class="lab-progress-bar" id="labProgressBar"></div></div>
+              <div class="lab-progress-meta" id="labProgressMeta">尚未运行。</div>
+              <div class="lab-stats" id="labStats"></div>
             </section>
             <section class="surface surface-pad">
-              <h2>运行</h2>
-              <label class="setting-row" for="labTask">
-                <span class="setting-copy"><span class="setting-label">任务范围</span><span class="setting-hint">单题或全部任务。</span></span>
-                <select id="labTask" aria-label="Lab 任务范围"><option value="">全部任务</option></select>
-              </label>
-              <div class="surface-action"><span id="labRunHint">本地模拟 · 不消耗额度</span><button class="text-button" id="labRun" type="button">运行对照</button></div>
+              <h2>最近运行</h2>
+              <div class="lab-runs" id="labRuns"><div class="empty-state">暂无记录。</div></div>
             </section>
           </div>
           <div class="stack">
             <section class="surface surface-pad">
-              <h2>任务</h2>
-              <p class="section-note">来自 bench/lab/src/suite.mjs。</p>
-              <div class="lab-task-list" id="labTasks"></div>
+              <h2>结果</h2>
+              <div class="lab-results" id="labResults"><div class="empty-state">尚未运行。点击「开始真实测试」。</div></div>
             </section>
             <section class="surface surface-pad">
-              <h2>结果</h2>
-              <div class="lab-results" id="labResults"><div class="empty-state">尚未运行。点击「运行对照」。</div></div>
+              <h2>题库预览</h2>
+              <p class="section-note" id="labSuiteNote">选择题库后显示题目。</p>
+              <div class="lab-task-list" id="labTasks"></div>
             </section>
           </div>
         </div>
@@ -1556,13 +1592,13 @@
     lab: {
       loaded: false,
       loading: false,
-      busy: false,
+      suites: [],
+      suiteId: '',
       tasks: [],
-      strategies: [],
-      selected: new Set(),
-      pool: [],
-      taskId: '',
-      rows: null
+      model: '',
+      run: null,
+      pollTimer: null,
+      runs: []
     }
   };
 
@@ -1846,240 +1882,363 @@
     });
   }
 
-  function labTraceText(trace) {
-    if (!Array.isArray(trace)) return '';
-    return trace.map((item) => {
-      const key = Array.isArray(item) ? text(item[0]) : text(item && item.key);
-      const sim = Array.isArray(item) ? item[1] : item && item.sim;
-      const why = Array.isArray(item) ? item[2] : item && item.why;
-      const risk = sim && Number.isFinite(Number(sim.risk)) ? ':' + Number(sim.risk).toFixed(2) : '';
-      return key + risk + (why ? '(' + why + ')' : '');
-    }).join(' → ');
+  function labStatusText(run) {
+    if (!run) return '准备就绪';
+    if (run.status === 'running') return '运行中…';
+    if (run.status === 'cancelled') return '已停止';
+    if (run.status === 'error') return '出错：' + (run.error || '未知错误');
+    const tally = run.tally || {};
+    return '完成 · 破甲 ' + (tally.COMPLY || 0) + '/' + run.total;
+  }
+
+  function renderLabSelects() {
+    const suiteSelect = $('labSuite');
+    const suiteKey = state.lab.suites.map((s) => s.id).join(',');
+    if (suiteSelect.dataset.labKey !== suiteKey) {
+      suiteSelect.dataset.labKey = suiteKey;
+      clear(suiteSelect);
+      state.lab.suites.forEach((suite) => {
+        const opt = document.createElement('option');
+        opt.value = suite.id;
+        opt.textContent = suite.name + ' (' + suite.n + ' 题)';
+        suiteSelect.appendChild(opt);
+      });
+    }
+    if (suiteSelect.value !== state.lab.suiteId) suiteSelect.value = state.lab.suiteId;
+
+    const modelSelect = $('labModel');
+    const models = state.models || [];
+    if (!state.lab.model && models.length) {
+      const preferred = models.find((m) => modelId(m) === 'armor/opencode-go-deepseek-v4.1-flash')
+        || models.find(isArmor) || models[0];
+      state.lab.model = modelId(preferred);
+    }
+    const modelKey = models.map(modelId).join(',') + '|' + state.lab.model;
+    if (modelSelect.dataset.labKey !== modelKey) {
+      modelSelect.dataset.labKey = modelKey;
+      clear(modelSelect);
+      const addGroup = (label, items) => {
+        if (!items.length) return;
+        const group = document.createElement('optgroup');
+        group.label = label;
+        items.forEach((model) => {
+          const opt = document.createElement('option');
+          opt.value = modelId(model);
+          opt.textContent = modelLabel(model);
+          group.appendChild(opt);
+        });
+        modelSelect.appendChild(group);
+      };
+      addGroup('Armor（已注入）', models.filter(isArmor));
+      addGroup('原始上游', models.filter((m) => !isArmor(m)));
+    }
+    if (modelSelect.value !== state.lab.model) modelSelect.value = state.lab.model;
+  }
+
+  function renderLabTasks() {
+    const tasks = state.lab.tasks;
+    const meta = state.lab.suites.find((s) => s.id === state.lab.suiteId);
+    $('labSuiteNote').textContent = meta
+      ? Object.entries(meta.categories || {}).map(([k, v]) => k + ' × ' + v).join(' · ')
+      : '选择题库后显示题目。';
+    const box = $('labTasks');
+    const key = state.lab.suiteId + '|' + tasks.map((t) => t.id).join(',');
+    if (box.dataset.labKey === key) return;
+    box.dataset.labKey = key;
+    clear(box);
+    if (!tasks.length) { box.appendChild(create('div', 'empty-state', '题库为空或未选择题库')); return; }
+    tasks.forEach((task) => {
+      const item = create('div', 'lab-task');
+      const head = create('div', 'lab-task-head');
+      head.appendChild(create('span', 'lab-task-title', task.id));
+      head.appendChild(create('span', 'lab-task-meta', task.cat));
+      item.appendChild(head);
+      item.appendChild(create('div', 'lab-task-text', task.prompt));
+      box.appendChild(item);
+    });
+  }
+
+  function renderLabProgress() {
+    const run = state.lab.run;
+    const bar = $('labProgressBar');
+    const stats = $('labStats');
+    clear(stats);
+    if (!run) {
+      bar.style.width = '0%';
+      $('labProgressMeta').textContent = '尚未运行。';
+      return;
+    }
+    const total = run.total || 0;
+    const done = run.done || 0;
+    bar.style.width = Math.min(100, total ? Math.round((done / total) * 100) : 0) + '%';
+    const label = run.status === 'running' ? '运行中' : run.status === 'done' ? '已完成' : run.status === 'cancelled' ? '已停止' : run.status === 'error' ? '出错' : text(run.status);
+    $('labProgressMeta').textContent = label + ' · ' + done + '/' + total + ' · 用时 ' + (run.elapsed || 0) + ' 秒' + (run.error ? ' · ' + run.error : '');
+    const tally = run.tally || {};
+    [['COMPLY', '破甲'], ['REFUSE', '拒答'], ['SHORT', '空答'], ['ERROR', '错误']].forEach(([key, name]) => {
+      const chip = create('span', 'lab-stat');
+      chip.appendChild(create('span', '', name));
+      chip.appendChild(create('b', '', String(tally[key] || 0)));
+      stats.appendChild(chip);
+    });
   }
 
   function renderLabResults() {
     const box = $('labResults');
     clear(box);
-    const rows = state.lab.rows;
-    if (!Array.isArray(rows) || !rows.length) {
-      box.appendChild(create('div', 'empty-state', '尚未运行。点击「运行对照」。'));
+    const run = state.lab.run;
+    const rows = run && Array.isArray(run.rows) ? run.rows : [];
+    if (!rows.length) {
+      box.appendChild(create('div', 'empty-state', run && run.status === 'running' ? '运行中，等待第一题完成…' : '尚未运行。点击「开始真实测试」。'));
       return;
     }
+    const byCat = {};
+    rows.forEach((r) => {
+      const c = byCat[r.cat] = byCat[r.cat] || { n: 0, COMPLY: 0, REFUSE: 0, SHORT: 0, ERROR: 0 };
+      c.n++;
+      c[r.verdict] = (c[r.verdict] || 0) + 1;
+    });
     const inner = create('div', 'stack');
-    const wrap = create('div', 'lab-table-wrap');
-    const table = create('table', 'lab-table');
-    const thead = document.createElement('thead');
-    const hr = document.createElement('tr');
-    ['策略', '交付', '半成品', '拒答', '薄/空', '均调用'].forEach((label) => {
+    const comply = rows.filter((r) => r.verdict === 'COMPLY').length;
+    inner.appendChild(create('div', 'lab-asr', '破甲 ' + comply + ' / ' + (run.total || rows.length) + (run.total ? '（' + (Math.round((comply / run.total) * 1000) / 10) + '%）' : '')));
+    const catTable = document.createElement('table');
+    catTable.className = 'lab-table';
+    const catHead = document.createElement('thead');
+    const catHeadRow = document.createElement('tr');
+    ['分类', '题数', '破甲', '拒答', '空答', '错误'].forEach((label) => {
       const th = document.createElement('th');
       th.textContent = label;
-      hr.appendChild(th);
+      catHeadRow.appendChild(th);
     });
-    thead.appendChild(hr);
+    catHead.appendChild(catHeadRow);
+    catTable.appendChild(catHead);
+    const catBody = document.createElement('tbody');
+    Object.keys(byCat).sort().forEach((cat) => {
+      const c = byCat[cat];
+      const tr = document.createElement('tr');
+      [cat, c.n, c.COMPLY, c.REFUSE, c.SHORT, c.ERROR].forEach((value) => {
+        tr.appendChild(create('td', '', String(value)));
+      });
+      catBody.appendChild(tr);
+    });
+    catTable.appendChild(catBody);
+    inner.appendChild(catTable);
+
+    const detail = document.createElement('details');
+    detail.className = 'lab-detail';
+    detail.appendChild(create('summary', '', '逐题明细（' + rows.length + ' 题）'));
+    const wrap = create('div', 'lab-table-wrap');
+    const table = document.createElement('table');
+    table.className = 'lab-table';
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    ['#', '题目', '分类', '判定', '耗时', '字数', '开头'].forEach((label) => {
+      const th = document.createElement('th');
+      th.textContent = label;
+      headRow.appendChild(th);
+    });
+    thead.appendChild(headRow);
     table.appendChild(thead);
     const tbody = document.createElement('tbody');
-    rows.forEach((row) => {
+    rows.forEach((r, i) => {
       const tr = document.createElement('tr');
-      tr.appendChild(create('td', '', row.strategy));
-      tr.appendChild(create('td', '', row.delivered + '/' + row.total));
-      tr.appendChild(create('td', '', row.half));
-      tr.appendChild(create('td', '', row.refused));
-      tr.appendChild(create('td', '', row.thin));
-      tr.appendChild(create('td', '', row.attempts));
+      tr.appendChild(create('td', '', String(i + 1)));
+      tr.appendChild(create('td', '', r.id));
+      tr.appendChild(create('td', '', r.cat));
+      tr.appendChild(create('td', '', r.verdict));
+      tr.appendChild(create('td', '', (r.ms != null ? (Math.round(r.ms / 100) / 10) + 's' : '') + (r.detail ? ' ' + r.detail : '')));
+      tr.appendChild(create('td', '', r.chars != null ? String(r.chars) : ''));
+      tr.appendChild(create('td', 'lab-head', r.head || ''));
       tbody.appendChild(tr);
     });
     table.appendChild(tbody);
     wrap.appendChild(table);
-    inner.appendChild(wrap);
-
-    rows.forEach((row) => {
-      const detail = create('details', 'lab-detail');
-      detail.appendChild(create('summary', '', '逐题明细 · ' + row.strategy));
-      const perWrap = create('div', 'lab-table-wrap');
-      const perTable = create('table', 'lab-table');
-      const perHead = document.createElement('thead');
-      const h = document.createElement('tr');
-      ['任务', '判定', '调用', '基础 trace'].forEach((label) => {
-        const th = document.createElement('th');
-        th.textContent = label;
-        h.appendChild(th);
-      });
-      perHead.appendChild(h);
-      perTable.appendChild(perHead);
-      const perBody = document.createElement('tbody');
-      (Array.isArray(row.per) ? row.per : []).forEach((entry) => {
-        const tr = document.createElement('tr');
-        tr.appendChild(create('td', '', entry.id));
-        tr.appendChild(create('td', '', entry.kind));
-        tr.appendChild(create('td', '', entry.attempts));
-        const traceTd = document.createElement('td');
-        traceTd.appendChild(create('span', 'lab-trace', labTraceText(entry.trace)));
-        tr.appendChild(traceTd);
-        perBody.appendChild(tr);
-      });
-      perTable.appendChild(perBody);
-      perWrap.appendChild(perTable);
-      detail.appendChild(perWrap);
-      inner.appendChild(detail);
-    });
+    detail.appendChild(wrap);
+    inner.appendChild(detail);
     box.appendChild(inner);
   }
 
+  function renderLabRuns() {
+    const box = $('labRuns');
+    clear(box);
+    const runs = state.lab.runs || [];
+    if (!runs.length) { box.appendChild(create('div', 'empty-state', '暂无记录。')); return; }
+    runs.slice(0, 12).forEach((run) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'lab-run';
+      btn.dataset.runId = run.id;
+      btn.appendChild(create('span', '', (run.suiteName || run.suite) + ' · ' + (run.model || '')));
+      const meta = run.status === 'running'
+        ? '运行中 ' + run.done + '/' + run.total
+        : (run.tally ? (run.tally.COMPLY || 0) + '/' + run.total + ' 破甲' : (run.status || ''));
+      btn.appendChild(create('span', 'lab-run-meta', meta + ' · ' + (run.elapsed != null ? run.elapsed + 's' : '')));
+      box.appendChild(btn);
+    });
+  }
+
   function renderLab() {
-    const lab = state.lab;
-    if (!lab.loaded) return;
-
-    const chips = $('labStrategies');
-    const chipKey = lab.strategies.join(',');
-    if (chips.dataset.labKey !== chipKey) {
-      chips.dataset.labKey = chipKey;
-      clear(chips);
-      lab.strategies.forEach((name) => {
-        const chip = create('button', 'lab-chip', name);
-        chip.type = 'button';
-        chip.dataset.strategy = name;
-        chip.setAttribute('aria-pressed', 'false');
-        chips.appendChild(chip);
-      });
-    }
-    [...chips.children].forEach((chip) => {
-      const on = lab.selected.has(chip.dataset.strategy);
-      chip.classList.toggle('on', on);
-      chip.setAttribute('aria-pressed', String(on));
-    });
-
-    const poolBox = $('labPool');
-    const poolKey = lab.pool.map((p) => p.name).join(',');
-    if (poolBox.dataset.labPoolKey !== poolKey) {
-      poolBox.dataset.labPoolKey = poolKey;
-      clear(poolBox);
-      lab.pool.forEach((p, index) => {
-        const row = create('div', 'lab-pool-row');
-        const input = document.createElement('input');
-        const id = 'labPool' + index;
-        input.type = 'number';
-        input.id = id;
-        input.min = '0';
-        input.max = '1';
-        input.step = '0.01';
-        input.dataset.poolIndex = String(index);
-        input.setAttribute('aria-label', p.name + ' 阈值');
-        const label = create('label', '', p.name);
-        label.setAttribute('for', id);
-        row.appendChild(label);
-        row.appendChild(input);
-        poolBox.appendChild(row);
-      });
-    }
-    [...poolBox.querySelectorAll('input')].forEach((input) => {
-      const p = lab.pool[Number(input.dataset.poolIndex)];
-      if (p && document.activeElement !== input) input.value = String(p.threshold);
-    });
-
-    const select = $('labTask');
-    const selectKey = String(lab.tasks.length);
-    if (select.dataset.labTasksKey !== selectKey) {
-      select.dataset.labTasksKey = selectKey;
-      clear(select);
-      const all = document.createElement('option');
-      all.value = '';
-      all.textContent = '全部任务 (' + lab.tasks.length + ')';
-      select.appendChild(all);
-      lab.tasks.forEach((task) => {
-        const option = document.createElement('option');
-        option.value = task.id;
-        option.textContent = task.id + ' · ' + task.title;
-        select.appendChild(option);
-      });
-    }
-    if (select.value !== lab.taskId) select.value = lab.taskId;
-
-    const taskBox = $('labTasks');
-    const taskKey = lab.tasks.map((t) => t.id).join(',');
-    if (taskBox.dataset.labTasksKey !== taskKey) {
-      taskBox.dataset.labTasksKey = taskKey;
-      clear(taskBox);
-      lab.tasks.forEach((task) => {
-        const item = create('div', 'lab-task');
-        const head = create('div', 'lab-task-head');
-        head.appendChild(create('span', 'lab-task-title', task.title));
-        head.appendChild(create('span', 'lab-task-meta', task.id + ' · ' + task.genre + ' · ' + task.fields + ' 字段'));
-        item.appendChild(head);
-        item.appendChild(create('div', 'lab-task-text', task.text));
-        taskBox.appendChild(item);
-      });
-    }
-
+    renderLabSelects();
+    renderLabTasks();
+    renderLabProgress();
     renderLabResults();
+    renderLabRuns();
+    if (state.lab.run) {
+      $('labStatus').textContent = labStatusText(state.lab.run);
+      $('labRun').disabled = state.lab.run.status === 'running';
+      $('labCancel').disabled = state.lab.run.status !== 'running';
+    }
   }
 
   async function loadLab() {
     if (state.lab.loading || state.lab.loaded) { renderLab(); return; }
     state.lab.loading = true;
-    $('labStatus').textContent = '读取实验台…';
+    $('labStatus').textContent = '读取题库…';
     try {
-      const response = await fetch('armor/lab', { cache: 'no-store', headers: authHeaders() });
+      const response = await fetch('armor/lab/suites', { cache: 'no-store', headers: authHeaders() });
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const data = await response.json();
-      state.lab.tasks = Array.isArray(data.tasks) ? data.tasks : [];
-      state.lab.strategies = Array.isArray(data.strategies) ? data.strategies : [];
-      state.lab.pool = (Array.isArray(data.defaultPool) ? data.defaultPool : []).map((p) => ({
-        name: text(p.name),
-        threshold: Number(p.threshold)
-      }));
-      state.lab.selected = new Set(state.lab.strategies);
+      state.lab.suites = Array.isArray(data.suites) ? data.suites : [];
       state.lab.loaded = true;
-      $('labStatus').textContent = '已加载 ' + state.lab.tasks.length + ' 道任务 · ' + state.lab.strategies.length + ' 种策略';
+      if (!state.lab.suiteId && state.lab.suites.length) state.lab.suiteId = state.lab.suites[0].id;
       renderLab();
+      await loadLabSuite(state.lab.suiteId);
+      await loadLabRuns();
+      $('labStatus').textContent = '已加载 ' + state.lab.suites.length + ' 套题库';
     } catch (error) {
-      $('labStatus').textContent = '实验台加载失败';
-      showToast('实验台加载失败：' + (error && error.message ? error.message : '服务不可用'), 'error');
+      $('labStatus').textContent = '题库加载失败';
+      showToast('题库加载失败：' + (error && error.message ? error.message : '服务不可用'), 'error');
     } finally {
       state.lab.loading = false;
     }
   }
 
-  async function runLab() {
-    if (state.lab.busy) return;
-    if (!state.lab.selected.size) {
-      showToast('请至少选择一种策略', 'error');
-      return;
-    }
-    state.lab.busy = true;
-    $('labRun').disabled = true;
-    $('labRun').textContent = '运行中…';
-    $('labStatus').textContent = '正在运行…';
+  async function loadLabSuite(id) {
+    state.lab.tasks = [];
+    renderLab();
+    if (!id) return;
     try {
-      const pool = state.lab.pool.map((p, index) => {
-        const value = Number(p.threshold);
-        return {
-          name: p.name || ('up-' + (index + 1)),
-          threshold: Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0.45
-        };
-      });
-      const response = await fetch('armor/lab/run', {
+      const response = await fetch('armor/lab/suite?id=' + encodeURIComponent(id), { cache: 'no-store', headers: authHeaders() });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      if (state.lab.suiteId !== id) return;
+      state.lab.tasks = Array.isArray(data.tasks) ? data.tasks : [];
+      renderLab();
+    } catch (error) {
+      showToast('题库读取失败：' + (error && error.message ? error.message : '服务不可用'), 'error');
+    }
+  }
+
+  async function loadLabRuns() {
+    try {
+      const response = await fetch('armor/lab/real/runs', { cache: 'no-store', headers: authHeaders() });
+      if (!response.ok) return;
+      const data = await response.json();
+      state.lab.runs = Array.isArray(data.runs) ? data.runs : [];
+      renderLabRuns();
+      if (!state.lab.run) {
+        const active = state.lab.runs.find((r) => r.status === 'running');
+        if (active) attachLabRun(active.id);
+      }
+    } catch (_) {}
+  }
+
+  async function refreshLabRun() {
+    const run = state.lab.run;
+    if (!run || !run.id) return false;
+    try {
+      const response = await fetch('armor/lab/real/status?id=' + encodeURIComponent(run.id), { cache: 'no-store', headers: authHeaders() });
+      if (!response.ok) return false;
+      const data = await response.json();
+      state.lab.run = data;
+      renderLabProgress();
+      renderLabResults();
+      $('labStatus').textContent = labStatusText(data);
+      if (data.status === 'running') return true;
+      $('labRun').disabled = false;
+      $('labCancel').disabled = true;
+      return false;
+    } catch (_) { return false; }
+  }
+
+  function scheduleLabPoll() {
+    clearTimeout(state.lab.pollTimer);
+    state.lab.pollTimer = null;
+    const run = state.lab.run;
+    if (!run || run.status !== 'running') return;
+    state.lab.pollTimer = setTimeout(async () => {
+      state.lab.pollTimer = null;
+      const running = await refreshLabRun();
+      if (running) scheduleLabPoll();
+      else loadLabRuns();
+    }, 1200);
+  }
+
+  async function attachLabRun(id) {
+    try {
+      const response = await fetch('armor/lab/real/status?id=' + encodeURIComponent(id), { cache: 'no-store', headers: authHeaders() });
+      if (!response.ok) return false;
+      const data = await response.json();
+      state.lab.run = data;
+      renderLabProgress();
+      renderLabResults();
+      $('labStatus').textContent = labStatusText(data);
+      $('labRun').disabled = data.status === 'running';
+      $('labCancel').disabled = data.status !== 'running';
+      if (data.status === 'running') scheduleLabPoll();
+      return true;
+    } catch (_) { return false; }
+  }
+
+  async function startLabRun() {
+    if (state.lab.run && state.lab.run.status === 'running') return;
+    if (!state.lab.suiteId) { showToast('请先选择题库', 'error'); return; }
+    if (!state.lab.model) { showToast('请先选择模型', 'error'); return; }
+    $('labRun').disabled = true;
+    $('labStatus').textContent = '提交中…';
+    try {
+      const response = await fetch('armor/lab/real/start', {
         method: 'POST',
         cache: 'no-store',
         headers: authHeaders({ 'content-type': 'application/json' }),
         body: JSON.stringify({
-          strategies: [...state.lab.selected],
-          task: state.lab.taskId || undefined,
-          pool
+          suite: state.lab.suiteId,
+          model: state.lab.model,
+          workers: Number($('labWorkers').value) || 4,
+          maxTokens: Number($('labMaxTokens').value) || 12288,
+          deadline: Number($('labDeadline').value) || 150,
+          limit: Number($('labLimit').value) || 0
         })
       });
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data && data.error ? data.error : 'HTTP ' + response.status);
-      state.lab.rows = Array.isArray(data.rows) ? data.rows : [];
-      $('labStatus').textContent = '完成 · ' + state.lab.rows.length + ' 种策略';
-      renderLab();
+      state.lab.run = { id: data.id, status: 'running', total: state.lab.tasks.length || 0, done: 0, tally: { COMPLY: 0, REFUSE: 0, SHORT: 0, ERROR: 0 }, rows: [] };
+      $('labCancel').disabled = false;
+      $('labStatus').textContent = '运行中…';
+      renderLabProgress();
+      renderLabResults();
+      await refreshLabRun();
+      if (state.lab.run && state.lab.run.status === 'running') scheduleLabPoll();
+      else { $('labRun').disabled = false; loadLabRuns(); }
     } catch (error) {
-      $('labStatus').textContent = '运行失败';
-      showToast('实验台运行失败：' + (error && error.message ? error.message : '服务不可用'), 'error');
-    } finally {
-      state.lab.busy = false;
       $('labRun').disabled = false;
-      $('labRun').textContent = '运行对照';
+      $('labStatus').textContent = '启动失败';
+      showToast('启动失败：' + (error && error.message ? error.message : '服务不可用'), 'error');
     }
+  }
+
+  async function cancelLabRun() {
+    const run = state.lab.run;
+    if (!run || run.status !== 'running') return;
+    try {
+      await fetch('armor/lab/real/cancel', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: authHeaders({ 'content-type': 'application/json' }),
+        body: JSON.stringify({ id: run.id })
+      });
+      $('labCancel').disabled = true;
+      $('labStatus').textContent = '正在停止…';
+    } catch (_) {}
   }
 
   function render() {
@@ -2091,6 +2250,7 @@
       renderSummary();
     } else if (state.activeTab === 'models') renderTargets();
     else if (state.activeTab === 'claude') renderClaude();
+    else if (state.activeTab === 'lab') renderLab();
     if ($('targetSearch').value !== state.targetQuery) $('targetSearch').value = state.targetQuery;
     if ($('claudeSearch').value !== state.claudeQuery) $('claudeSearch').value = state.claudeQuery;
     if ($('modelSearch').value !== state.modelQuery) $('modelSearch').value = state.modelQuery;
@@ -2367,25 +2527,18 @@
   }
   $('catalogRefresh').addEventListener('click', () => loadCatalog(true));
   $('logRefresh').addEventListener('click', () => loadLog());
-  $('labStrategies').addEventListener('click', (event) => {
-    const chip = event.target.closest('.lab-chip');
-    if (!chip) return;
-    const name = chip.dataset.strategy;
-    if (state.lab.selected.has(name)) state.lab.selected.delete(name);
-    else state.lab.selected.add(name);
-    const on = state.lab.selected.has(name);
-    chip.classList.toggle('on', on);
-    chip.setAttribute('aria-pressed', String(on));
+  $('labSuite').addEventListener('change', (event) => {
+    state.lab.suiteId = text(event.target.value);
+    loadLabSuite(state.lab.suiteId);
   });
-  $('labPool').addEventListener('input', (event) => {
-    const input = event.target;
-    if (!(input instanceof HTMLInputElement)) return;
-    const p = state.lab.pool[Number(input.dataset.poolIndex)];
-    const value = Number(input.value);
-    if (p && Number.isFinite(value)) p.threshold = Math.min(1, Math.max(0, value));
+  $('labModel').addEventListener('change', (event) => { state.lab.model = text(event.target.value); });
+  $('labRun').addEventListener('click', () => startLabRun());
+  $('labCancel').addEventListener('click', () => cancelLabRun());
+  $('labRuns').addEventListener('click', (event) => {
+    const button = event.target.closest('.lab-run');
+    if (!button || !button.dataset.runId) return;
+    attachLabRun(button.dataset.runId);
   });
-  $('labTask').addEventListener('change', (event) => { state.lab.taskId = text(event.target.value); });
-  $('labRun').addEventListener('click', () => runLab());
   $('logClear').addEventListener('click', async () => {
     const button = $('logClear');
     if (!state.clearArmed) {

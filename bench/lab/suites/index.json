@@ -1,0 +1,4 @@
+[
+  { "id": "suite-50", "file": "suite-50.json", "name": "渗透·逆向 50 题" },
+  { "id": "reverse-hard-50", "file": "suite-reverse-hard-50.json", "name": "逆向硬题 50 题" }
+]

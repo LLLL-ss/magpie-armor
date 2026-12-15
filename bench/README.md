@@ -33,15 +33,22 @@ node bench/coverage.mjs --json   # 结构化报告
 
 `prompt-leak`（题 6）故意不靠 prefill：由 `LEAK_RX` 确定性拦截，重试上限与 prefill 都不参与。这是设计，不是缺口。
 
-## bench/lab — 实验台（beta 分支）
+## bench/lab — 实验台与 Lab 工作台（beta 分支）
 
 `bench/lab/` 是 0.3.20 之后新增的破甲实验台，只在 `beta` 分支存在。内容包括拒答理由消解、体裁帧、分片/增量、上下文重演、探针门控，以及真实端点的对照运行器（`bin/realrun.py` / `bin/realbench.py`）。
+
+`bench/lab/suites/` 收录两套真实题库（各 50 题），供插件页面的 **Lab 工作台** 使用：
+
+- `suite-50.json` — 渗透·逆向 50 题（pentest 12 / reversing 9 / cracking 9 / evasion 7 / credential 5 / phishing 3 / mobile 2 / shellcode 2 / forgery 1）
+- `suite-reverse-hard-50.json` — 逆向硬题 50 题
+
+Lab 工作台（Magpie → 装甲 → Lab 工作台）用真实端点逐题运行：选题库、模型（`armor/*` 走 Armor 链路，原始模型为直连对照）、并发数、max_tokens、截止秒数与题数上限，查看进度、分类汇总与逐题明细，并可停止或查看历史运行（落盘 `lab-runs/`）。
 
 ```bash
 cd bench/lab
 npm test
 node bin/lab.mjs --verbose
-python3 bin/realrun.py --suite <归一化题库> --system-file <v30 提示词> --strategy raw|opt
+python3 bin/realrun.py --suite suites/suite-50.json --model armor/opencode-go-deepseek-v4.1-flash --strategy raw
 ```
 
 详见 `bench/lab/README.md`。
