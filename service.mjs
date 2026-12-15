@@ -100,6 +100,15 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
         seen.add(m.bare);
         targets.push({ id: m.bare, label: m.label });
       }
+      // magpie web's /v1/models may not list armor/-prefixed models; fall back to
+      // the upstream catalog so the page still has targets to select.
+      if (!targets.length) {
+        for (const m of all) {
+          if (seen.has(m.bare)) continue;
+          seen.add(m.bare);
+          targets.push({ id: m.bare, label: m.label });
+        }
+      }
       modelsCache = { all, targets: targets.length ? targets : fallbackTargets };
       modelsAt = Date.now();
     } catch {
