@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -153,4 +153,41 @@ test("custom rewriter.home is served by the page so successful rewrites are visi
   assert.equal(entry.cacheHit, false);
   assert.equal(existsSync(join(customHome, "rewrites.json")), true);
   assert.equal(readFileSync(join(customHome, "rewrites.jsonl"), "utf8").trim().split("\n").length, 1);
+});
+
+test("selected targets saved with dash ids still match slash model ids from the gateway", async (t) => {
+  const customHome = join(homeRoot, "target-match-home");
+  mkdirSync(customHome, { recursive: true });
+  writeFileSync(join(customHome, "config.json"), JSON.stringify({
+    rewrite: true,
+    targets: ["opencode-go-claude-haiku-5-5"],
+  }));
+  const server = await upstream(t, (response) => sendJson(response, 200, {
+    choices: [{ message: { role: "assistant", content: REWRITE_TEXT }, finish_reason: "stop" }],
+  }));
+  const adapter = await makeAdapter(server, {
+    models: { "opencode-go-claude-haiku-5-5": { name: "Haiku", limit: { context: 4096, output: 2048 } } },
+    modelMap: { "opencode-go-claude-haiku-5-5": "opencode-go/claude-haiku-5-5" },
+    rewriter: { enabled: true, home: customHome },
+  });
+  await waitForPageToken(customHome);
+
+  const response = await adapter.fetch(`${adapter.baseURL}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      model: "opencode-go/claude-haiku-5-5",
+      messages: [{ role: "user", content: PROMPT }],
+      stream: false,
+    }),
+  });
+  assert.equal(response.status, 200);
+  const json = await response.json();
+  assert.equal(json.armor_rewrite, REWRITE_TEXT);
+  assert.match(json.choices[0].message.content, /^\[改写\] /);
+  assert.equal(server.calls.filter((call) => call.rewriter).length, 1);
+  assert.equal(server.calls.filter((call) => !call.rewriter).length, 2);
+  const view = await logView();
+  assert.equal(view.log.length, 1);
+  assert.equal(view.log[0].outcome, "ok");
 });

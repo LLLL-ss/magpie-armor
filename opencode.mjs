@@ -975,8 +975,13 @@ export default async function ArmorPlugin(_input, options = {}) {
     const t = loadCfg().targets;
     if (!Array.isArray(t)) return true;
     if (t.includes("*")) return true;
-    const bare = String(model || "").replace(new RegExp(`^${providerId}/`), "");
-    return t.includes(bare);
+    // 页面保存的是裸的连字符 ID（opencode-go-claude-haiku-5-5），
+    // 运行时 Magpie 可能传入解析后的斜杠 ID（opencode-go/claude-haiku-5-5）。
+    const normalize = (value) => String(value || "")
+      .replace(new RegExp(`^${providerId}/`), "")
+      .replace(/\//g, "-");
+    const bare = normalize(model);
+    return t.some((entry) => normalize(entry) === bare);
   }
   startArmorService({
     home: REWRITER_HOME,
