@@ -590,13 +590,14 @@ function streamResponse(ctx, base) {
         if (typeof text === "string" && DONE_FRAME_RX.test(text)) doneForwarded = true;
         send(text);
       };
-      // 上游推理阶段可能几十秒没有正文。空增量帧不泄露思考内容，也能让客户端的首个 SSE 事件计时器保持正常。
+      // Magpie 网关会暂存/丢弃 delta 为空的 Chat 事件；用不可见的非空 reasoning 占位，
+      // 客户端能及时收到首个 SSE 事件，同时不显示任何可见思考内容。
       const heartbeatFrame = () => `data: ${JSON.stringify({
         id: "armor-heartbeat",
         object: "chat.completion.chunk",
         created: Math.floor(Date.now() / 1000),
         model: activeModel,
-        choices: [{ index: 0, delta: {}, finish_reason: null }],
+        choices: [{ index: 0, delta: { reasoning_content: "\u200b" }, finish_reason: null }],
       })}\n\n`;
       heartbeatTimer = setInterval(() => {
         if (closed || committed) { stopHeartbeat(); return; }

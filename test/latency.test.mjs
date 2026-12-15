@@ -105,7 +105,9 @@ test('a long silent reasoning wait emits SSE heartbeats before the first content
   assert.ok(heartbeat, '等待正文时应发送 SSE 心跳事件');
   const parsed = JSON.parse(heartbeat[1]);
   assert.equal(parsed.object, 'chat.completion.chunk');
-  assert.deepEqual(parsed.choices[0].delta, {});
+  assert.equal(parsed.choices[0].delta.content, undefined);
+  assert.equal(typeof parsed.choices[0].delta.reasoning_content, 'string');
+  assert.ok(parsed.choices[0].delta.reasoning_content.length > 0, '占位必须非空才能穿过 Magpie 网关');
   assert.ok(text.indexOf('armor-heartbeat') < text.indexOf('"content":"Four"'), '心跳必须出现在真正正文之前');
   assert.doesNotMatch(text, /private thinking should stay hidden/);
   assert.match(text, /"content":"Four"/);
