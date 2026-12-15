@@ -1317,7 +1317,7 @@
     <div class="header-actions">
       <span class="save-status" id="saveStatus" aria-live="polite"></span>
       <span class="status-pill" id="liveStatus"><span class="dot" aria-hidden="true"></span><span id="liveStatusText">连接中</span></span>
-      <button class="icon-button" id="reload" type="button" aria-label="重载插件" title="重载插件">
+      <button class="icon-button" id="reload" type="button" aria-label="重载插件并刷新页面" title="重载插件并刷新页面">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M20 11a8.1 8.1 0 0 0-14-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 14 4.9L20 16"/><path d="M20 20v-4h-4"/>
         </svg>
@@ -1570,6 +1570,7 @@
     targets: [],
     cache: 0,
     log: [],
+    boot: '',
     activeTab: 'settings',
     targetQuery: '',
     claudeQuery: '',
@@ -2339,7 +2340,10 @@
     try {
       const response = await fetch('armor/state?view=config', { cache: 'no-store', headers: authHeaders() });
       if (!response.ok) throw new Error('HTTP ' + response.status);
-      applyConfig(await response.json());
+      const boot = response.headers.get('x-armor-boot') || '';
+      const data = await response.json();
+      if (boot) state.boot = boot;
+      applyConfig(data);
       loadCatalog();
       clearTimeout(state.retryTimer);
       state.retryTimer = null;
@@ -2456,15 +2460,29 @@
     $('reloadLabel').textContent = '重载中';
     setSaveStatus('重载中…', false);
     showToast('正在重载 Armor 插件…');
+    clearTimeout(state.reloadTimer);
     flushSave();
     await state.saveQueue.catch(() => {});
+    const baseline = state.boot;
     try {
       const response = await fetch('armor/reload', { method: 'POST', headers: authHeaders() });
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-    } catch (_) {
-      showToast('重载后服务暂时不可用，正在等待恢复…');
+      if (!response.ok) {
+        let reason = 'HTTP ' + response.status;
+        try {
+          const body = await response.json();
+          if (body && body.error) reason = body.error;
+        } catch (_) {}
+        throw new Error(reason);
+      }
+    } catch (error) {
+      button.disabled = false;
+      button.classList.remove('loading');
+      button.removeAttribute('aria-busy');
+      $('reloadLabel').textContent = '重载插件';
+      setSaveStatus('重载失败', true);
+      showToast('重载插件失败：' + (error && error.message ? error.message : '服务不可用'), 'error');
+      return;
     }
-    clearTimeout(state.reloadTimer);
     const started = Date.now();
     const poll = async () => {
       if (Date.now() - started > 30000) {
@@ -2472,28 +2490,20 @@
         button.classList.remove('loading');
         button.removeAttribute('aria-busy');
         $('reloadLabel').textContent = '重载插件';
-        setSaveStatus('重载失败', true);
+        setSaveStatus('重载超时', true);
         showToast('未能连接重载后的 Armor 服务', 'error');
         return;
       }
       try {
         const response = await fetch('armor/state?view=config', { cache: 'no-store', headers: authHeaders() });
         if (response.ok) {
-          applyConfig(await response.json());
-          loadCatalog();
-          if (state.activeTab === 'log') loadLog();
-          $('loadingState').hidden = true;
-          $('errorState').hidden = true;
-          $('appContent').hidden = false;
-          button.disabled = false;
-          button.classList.remove('loading');
-          button.removeAttribute('aria-busy');
-          $('reloadLabel').textContent = '重载插件';
-          setSaveStatus('已刷新', false);
-          clearTimeout(state.statusTimer);
-          state.statusTimer = setTimeout(() => setSaveStatus('', false), 1600);
-          showToast('Armor 已重载');
-          return;
+          const nextBoot = response.headers.get('x-armor-boot') || '';
+          // 只有新实例接管才算重载成功；随后整页刷新，页面本身和新静态资源一起更新。
+          if (nextBoot && nextBoot !== baseline) {
+            setSaveStatus('正在刷新页面…', false);
+            location.reload();
+            return;
+          }
         }
       } catch (_) {}
       state.reloadTimer = setTimeout(poll, 700);

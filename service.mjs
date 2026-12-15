@@ -2,7 +2,7 @@
 // 改写本体在 opencode.mjs 的 fetch 里；这里只读写同一份 config.json / 缓存 / 日志。
 import http from "node:http";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, openSync, writeSync, fsyncSync, closeSync, renameSync, unlinkSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 // ---- Lab 真实端点测试：题库读取与判定 -------------------------------------
@@ -67,6 +67,52 @@ export function writeJsonAtomic(file, value) {
     try { unlinkSync(tmp); } catch {}
   }
 }
+
+// 通过 magpie CLI 找到当前已加载插件的真实规格；PLUGIN_DIR 是缓存目录，不能当作 plugin spec。
+function detectPluginSpec(bin, providerId, fallbackSpec) {
+  return new Promise((resolve) => {
+    const fallback = fallbackSpec && !/^(?:[\\/]|[A-Za-z]:[\\/])/.test(fallbackSpec) ? fallbackSpec : "";
+    if (!bin || !providerId) return resolve(fallback);
+    let out = "", done = false, child;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => { try { child?.kill(); } catch {} finish(fallback); }, 4000);
+    try {
+      child = spawn(bin, ["plugin", "list", "--json"], { stdio: ["ignore", "pipe", "ignore"] });
+    } catch {
+      return finish(fallback);
+    }
+    child.stdout?.on("data", (chunk) => { out += String(chunk); });
+    child.on("error", () => finish(fallback));
+    child.on("close", () => {
+      try {
+        const data = JSON.parse(out);
+        const entries = [...(Array.isArray(data.loaded) ? data.loaded : []), ...(Array.isArray(data.plugins) ? data.plugins : [])];
+        const hit = entries.find((entry) => entry && typeof entry.spec === "string" && Array.isArray(entry.provides) && entry.provides.includes(providerId));
+        if (hit) return finish(hit.spec);
+      } catch {}
+      finish(fallback);
+    });
+  });
+}
+
+// 插件 off 会结束当前插件宿主，所以 off → on 必须由独立进程执行，不能留在本进程的定时器里。
+const RELOAD_HELPER = `
+const { spawnSync } = require("node:child_process");
+const cli = process.env.ARMOR_RELOAD_CLI || "";
+const spec = process.env.ARMOR_RELOAD_SPEC || "";
+const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+if (cli && spec) {
+  wait(250);
+  try { spawnSync(cli, ["plugin", "off", spec], { stdio: "ignore", timeout: 20000 }); } catch {}
+  wait(700);
+  try { spawnSync(cli, ["plugin", "on", spec], { stdio: "ignore", timeout: 20000 }); } catch {}
+}
+`;
 
 let server = null;
 let activeSpec = "";
@@ -212,6 +258,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   const CORS = {
     "access-control-allow-methods": "GET, POST, OPTIONS",
     "access-control-allow-headers": "content-type, x-armor-token",
+    "access-control-expose-headers": "x-armor-boot",
     "access-control-max-age": "600",
   };
   const LOOPBACK_ORIGIN = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
@@ -388,6 +435,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     return job;
   }
 
+  const BOOT_ID = randomUUID();
   const current = http.createServer(async (req, res) => {
     const { pathname, searchParams } = new URL(req.url, "http://127.0.0.1");
     const view = searchParams.get("view");
@@ -415,7 +463,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
       return;
     }
     if (req.method === "GET" && (pathname === "/armor/state" || pathname === "/armor/models")) {
-      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "x-armor-boot": BOOT_ID, ...corsHeaders(req) });
       res.end(JSON.stringify(await payload(view, searchParams.get("refresh") === "1")));
       return;
     }
@@ -431,22 +479,26 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
       return;
     }
     if (req.method === "POST" && pathname === "/armor/reload") {
-      res.writeHead(202, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
-      res.end('{"ok":true}');
       const bin = [cli, process.env.MAGPIE_CLI, "/Applications/magpie.app/Contents/MacOS/magpie", "/usr/local/bin/magpie", "/opt/homebrew/bin/magpie"]
         .filter(Boolean)
-        .find((p) => { try { return existsSync(p); } catch { return false; } }) || "magpie";
-      if (spec) {
-        // 无 shell：参数数组直传，spec/bin 里的空格或引号不会被当成命令。
-        // 用定时器代替 shell 的 sleep，顺序保持 off → on。
-        const run = (action) => {
-          try { spawn(bin, ["plugin", action, spec], { detached: true, stdio: "ignore" }).unref(); } catch {}
-        };
-        setTimeout(() => {
-          run("off");
-          setTimeout(() => run("on"), 500);
-        }, 400).unref?.();
+        .find((p) => { try { return existsSync(p); } catch { return false; } });
+      const pluginSpec = bin ? await detectPluginSpec(bin, providerId, spec) : "";
+      if (!bin || !pluginSpec) {
+        res.writeHead(500, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
+        res.end(JSON.stringify({ ok: false, error: pluginSpec ? "magpie-cli-not-found" : "plugin-spec-not-found" }));
+        return;
       }
+      res.writeHead(202, { "content-type": "application/json", "cache-control": "no-store", "x-armor-boot": BOOT_ID, ...corsHeaders(req) });
+      res.end(JSON.stringify({ ok: true, spec: pluginSpec }));
+      try {
+        // 无 shell：参数数组直传；独立进程保证 off 结束插件宿主后仍能继续 on。
+        const helper = spawn(process.execPath, ["-e", RELOAD_HELPER], {
+          detached: true,
+          stdio: "ignore",
+          env: { ...process.env, ARMOR_RELOAD_CLI: bin, ARMOR_RELOAD_SPEC: pluginSpec },
+        });
+        helper.unref();
+      } catch {}
       return;
     }
     if (req.method === "POST" && (pathname === "/armor/config" || pathname === "/armor/toggle")) {
