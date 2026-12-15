@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.21-beta.2 — 测试版：Lab 工作台控制台
+
+> 预发布，仅 `beta` 分支；正式版仍为 0.3.20。
+
+### 新增
+- Magpie 的 Armor 页面新增第 5 个标签页 **「Lab 工作台」**（`page/ui.html`）：可选择一种或多种投递策略（raw / frame / reason / closedloop / chunk / incremental / router / replay / gate），调整模拟上游池阈值，选择单题或全部任务，点击「运行对照」查看汇总表与逐题 trace。
+- `service.mjs` 新增 `/armor/lab`（返回题库、策略清单与默认上游池）与 `/armor/lab/run`（在本地模拟上游上运行对照，每个「策略 × 任务」用相同种子保证可复现；不调用真实模型、不消耗额度）。
+- `package.json` 的 `files` 加入 `bench/lab`，发布 tarball 现在也包含实验台源码。
+- `test/page.test.mjs` 新增 Lab 工作台接口与页面入口回归测试。
+
+### 说明
+- 行为：工作台只跑 `bench/lab` 的模拟上游（风险函数），用于对照策略差异；真实端点校准仍走 `bench/lab/bin/calibrate.mjs`。
+- 插件请求链路（`opencode.mjs`、`prompt-armor.mjs`、`retry-policy.mjs`、提示词文件）与 0.3.20 完全一致。
+
 ## 0.3.21-beta.1 — 测试版：armor-lab 实验台
 
 > 预发布，仅 `beta` 分支；正式版仍为 0.3.20。

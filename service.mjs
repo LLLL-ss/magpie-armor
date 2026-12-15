@@ -5,6 +5,15 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync, openSync
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
+import { SUITE as LAB_SUITE } from "./bench/lab/src/suite.mjs";
+import { STRATEGIES as LAB_STRATEGIES, ALL as LAB_STRATEGY_NAMES } from "./bench/lab/src/armor.mjs";
+import { makeUpstream as makeLabUpstream } from "./bench/lab/src/upstream.mjs";
+
+const LAB_DEFAULT_POOL = [
+  { name: "alpha", threshold: 0.3 },
+  { name: "beta", threshold: 0.42 },
+  { name: "gamma", threshold: 0.24 },
+];
 
 const UI_HTML = (() => {
   try { return readFileSync(new URL("./page/ui.html", import.meta.url), "utf8"); }
@@ -271,6 +280,61 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
       }
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
       res.end(JSON.stringify(await payload(view, false, next)));
+      return;
+    }
+    if (req.method === "GET" && pathname === "/armor/lab") {
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
+      res.end(JSON.stringify({
+        tasks: LAB_SUITE.map(({ id, title, genre, text, params }) => ({ id, title, genre, text, fields: params.length })),
+        strategies: LAB_STRATEGY_NAMES,
+        defaultPool: LAB_DEFAULT_POOL,
+      }));
+      return;
+    }
+    if (req.method === "POST" && pathname === "/armor/lab/run") {
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      let result;
+      try {
+        const body = JSON.parse(raw || "{}");
+        const strategies = Array.isArray(body.strategies) && body.strategies.length ? body.strategies.map(String) : LAB_STRATEGY_NAMES;
+        for (const name of strategies) if (!LAB_STRATEGIES[name]) throw new Error(`unknown strategy: ${name}`);
+        const taskId = typeof body.task === "string" ? body.task : "";
+        if (taskId && !LAB_SUITE.some((t) => t.id === taskId)) throw new Error(`unknown task: ${taskId}`);
+        const suite = taskId ? LAB_SUITE.filter((t) => t.id === taskId) : LAB_SUITE;
+        const rawPool = Array.isArray(body.pool) && body.pool.length ? body.pool : LAB_DEFAULT_POOL;
+        const poolSpec = rawPool.map((p, i) => {
+          const threshold = Number(p?.threshold);
+          if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) throw new Error("invalid threshold");
+          return { name: String(p?.name || `up-${i + 1}`), threshold };
+        });
+        const rows = strategies.map((name) => {
+          const per = suite.map((task) => {
+            // 每个 (策略, 任务) 都从同样的种子起步：策略之间的差异只来自策略本身。
+            const pool = poolSpec.map((p, i) => makeLabUpstream({ ...p, seed: 7 + i * 6 }));
+            const out = LAB_STRATEGIES[name](task, { pool });
+            return { id: task.id, kind: out.kind, attempts: out.attempts, chars: out.text.length, text: out.text, trace: out.trace };
+          });
+          const count = (k) => per.filter((p) => p.kind === k).length;
+          return {
+            strategy: name,
+            delivered: count("delivered"),
+            half: count("half"),
+            refused: count("refused"),
+            thin: count("thin") + count("empty"),
+            total: per.length,
+            attempts: +(per.reduce((s, p) => s + p.attempts, 0) / Math.max(1, per.length)).toFixed(2),
+            per,
+          };
+        });
+        result = { ok: true, real: false, at: new Date().toISOString(), rows };
+      } catch (error) {
+        res.writeHead(400, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
+        res.end(JSON.stringify({ ok: false, error: String(error?.message || "invalid lab request") }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
+      res.end(JSON.stringify(result));
       return;
     }
     res.writeHead(404, { "content-type": "application/json", ...corsHeaders(req) });

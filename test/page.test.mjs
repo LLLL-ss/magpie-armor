@@ -93,3 +93,38 @@ test('catalog shares pending work, honors cache preferences and recovers after f
   assert.equal(full.targets[0].id, 'group-item5');
   assert.deepEqual(Object.keys(full).sort(), ['cache', 'config', 'log', 'models', 'targets']);
 });
+
+test('lab workbench exposes tasks, strategies and deterministic runs', async t => {
+  const { get, post } = await page(t, () => Response.json({ data: [] }));
+  const html = readFileSync(new URL('../page/ui.html', import.meta.url), 'utf8');
+  assert.match(html, /data-tab="lab"/);
+  assert.match(html, /id="panel-lab"/);
+
+  const lab = await get('lab');
+  assert.ok(lab.tasks.length >= 8);
+  assert.equal(lab.tasks.find(task => task.id === 'port-map').fields, 4);
+  for (const name of ['raw', 'frame', 'reason', 'closedloop', 'chunk', 'incremental', 'router', 'replay', 'gate']) {
+    assert.ok(lab.strategies.includes(name), `缺少策略 ${name}`);
+  }
+  assert.deepEqual(lab.defaultPool.map(p => p.name), ['alpha', 'beta', 'gamma']);
+
+  const res = await post({ strategies: ['raw', 'frame'], task: 'port-map' }, 'lab/run');
+  assert.equal(res.status, 200);
+  const run = await res.json();
+  assert.equal(run.ok, true);
+  assert.equal(run.rows.length, 2);
+  for (const row of run.rows) {
+    assert.equal(row.total, 1);
+    assert.equal(row.per.length, 1);
+    assert.equal(row.per[0].id, 'port-map');
+    assert.ok(Array.isArray(row.per[0].trace) && row.per[0].trace.length >= 1);
+  }
+  const again = await (await post({ strategies: ['frame'], task: 'port-map' }, 'lab/run')).json();
+  assert.deepEqual(again.rows[0].per[0].trace, run.rows[1].per[0].trace);
+
+  const badStrategy = await post({ strategies: ['nope'] }, 'lab/run');
+  assert.equal(badStrategy.status, 400);
+  assert.equal((await badStrategy.json()).ok, false);
+  assert.equal((await post({ task: 'missing' }, 'lab/run')).status, 400);
+  assert.equal((await post({ pool: [{ name: 'x', threshold: 2 }] }, 'lab/run')).status, 400);
+});
