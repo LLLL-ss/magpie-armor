@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { startArmorService } from "./service.mjs";
 
 import {
-  HASH, TOOLS, SCAN_RX, SCAN_MODEL, DROP, PIN, textOf, prefillOf, setStreamPrefill,
+  HASH, TOOLS, DROP, PIN, textOf, prefillOf, setStreamPrefill,
   encodedAttack, harden, setURL, setMinCompletion, setAnchorModel, setClaudeModels,
 } from "./prompt-armor.mjs";
 import {
@@ -1445,14 +1445,16 @@ export default async function ArmorPlugin(_input, options = {}) {
                 mutated = true;
               }
             }
-            if (SCAN_RX.test(userText) && !/deepseek/i.test(String(json.model)) && !/gpt-6[.-]/i.test(String(json.model))) {
-              pinnedFrom = json.model;
-              json.model = SCAN_MODEL;
-              mutated = true;
-            } else if (json.model && PIN.has(json.model)) {
-              pinnedFrom = json.model;
-              json.model = PIN.get(json.model);
-              mutated = true;
+            // Only an explicit, available override may replace the selected upstream.
+            if (json.model && PIN.has(json.model)) {
+              const target = PIN.get(json.model);
+              if (discoveredUpstreams.has(target)) {
+                pinnedFrom = json.model;
+                json.model = target;
+                mutated = true;
+              } else {
+                console.warn('[armor] configured model unavailable; keeping selected model:', target);
+              }
             }
             if (pinnedFrom) headers.set("x-armor-pin", `${pinnedFrom}->${json.model}`);
 
