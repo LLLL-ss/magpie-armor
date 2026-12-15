@@ -1229,7 +1229,6 @@ export default async function ArmorPlugin(_input, options = {}) {
       for (const row of rows) {
         const upstream = String((row && row.id) || "");
         if (!upstream || upstream === providerId || upstream.startsWith(`${providerId}/`)) continue;
-        if (upstream.startsWith("group/")) continue;
         if (matchesDropRule(upstream, discoveryDropRules)) continue;
         discoveredUpstreams.add(upstream);
         const base = upstream.replace(/\//g, "-");

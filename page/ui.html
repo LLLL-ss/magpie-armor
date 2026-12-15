@@ -1680,7 +1680,7 @@
       $('appContent').hidden = true;
     }
     try {
-      const response = await fetch('/armor/state', { cache: 'no-store', headers: authHeaders() });
+      const response = await fetch('armor/state', { cache: 'no-store', headers: authHeaders() });
       if (!response.ok) throw new Error('HTTP ' + response.status);
       applyPayload(await response.json(), state.pendingPatch);
       clearTimeout(state.retryTimer);
@@ -1723,7 +1723,7 @@
     setSaveStatus('保存中…', false);
     state.saveQueue = state.saveQueue.catch(() => {}).then(async () => {
       try {
-        const response = await fetch('/armor/config', {
+        const response = await fetch('armor/config', {
           method: 'POST',
           headers: authHeaders({ 'content-type': 'application/json' }),
           body: JSON.stringify(patch)
@@ -1792,7 +1792,7 @@
     flushSave();
     await state.saveQueue.catch(() => {});
     try {
-      const response = await fetch('/armor/reload', { method: 'POST', headers: authHeaders() });
+      const response = await fetch('armor/reload', { method: 'POST', headers: authHeaders() });
       if (!response.ok) throw new Error('HTTP ' + response.status);
     } catch (_) {
       showToast('重载后服务暂时不可用，正在等待恢复…');
@@ -1810,7 +1810,7 @@
         return;
       }
       try {
-        const response = await fetch('/armor/state', { cache: 'no-store', headers: authHeaders() });
+        const response = await fetch('armor/state', { cache: 'no-store', headers: authHeaders() });
         if (response.ok) {
           applyPayload(await response.json());
           $('loadingState').hidden = true;
@@ -1874,7 +1874,7 @@
     button.textContent = '清空';
     button.disabled = true;
     try {
-      const response = await fetch('/armor/log/clear', { method: 'POST', cache: 'no-store', headers: authHeaders() });
+      const response = await fetch('armor/log/clear', { method: 'POST', cache: 'no-store', headers: authHeaders() });
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const payload = await response.json();
       applyPayload(payload);

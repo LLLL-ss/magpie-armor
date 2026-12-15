@@ -69,7 +69,8 @@
       "file": "page/index.html",
       "icon": "icon.svg",
       "service": {
-        "port": 3430
+        "port": 3430,
+        "option": "servicePort"
       }
     }
   },

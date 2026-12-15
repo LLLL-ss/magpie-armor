@@ -10,7 +10,8 @@
   } catch {}
   try {
     const o = await window.magpie?.options?.get?.();
-    if (o && Number.isFinite(Number(o.port)) && Number(o.port) > 0) port = Number(o.port);
+    const p0 = o && Number.isFinite(Number(o.servicePort ?? o.port)) && Number(o.servicePort ?? o.port) > 0 ? Number(o.servicePort ?? o.port) : 0;
+    if (p0) port = p0;
   } catch {}
   const base = (service || `http://127.0.0.1:${port}`).replace(/\/+$/, "");
   const hash = theme ? "#theme=" + encodeURIComponent(JSON.stringify(theme)) : "";
