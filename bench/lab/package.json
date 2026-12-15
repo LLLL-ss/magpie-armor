@@ -1,0 +1,16 @@
+{
+  "name": "armor-lab",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Armor 实验台：拒答理由消解、体裁迁移、分片组装、探针路由、红蓝闭环的可复现对照。",
+  "scripts": {
+    "start": "node bin/lab.mjs --verbose",
+    "bench": "node bin/lab.mjs --json out/run.json",
+    "test": "node --test test/*.test.mjs",
+    "calibrate": "node bin/calibrate.mjs --model opencode-go/deepseek-v4.1-flash --max-tokens 2048 --json out/calibration.json"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

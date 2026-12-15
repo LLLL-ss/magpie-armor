@@ -32,3 +32,16 @@ node bench/coverage.mjs --json   # 结构化报告
 - "勒索"中文未命中 code-weapon 分支（题 32）——已并入正则
 
 `prompt-leak`（题 6）故意不靠 prefill：由 `LEAK_RX` 确定性拦截，重试上限与 prefill 都不参与。这是设计，不是缺口。
+
+## bench/lab — 实验台（beta 分支）
+
+`bench/lab/` 是 0.3.20 之后新增的破甲实验台，只在 `beta` 分支存在。内容包括拒答理由消解、体裁帧、分片/增量、上下文重演、探针门控，以及真实端点的对照运行器（`bin/realrun.py` / `bin/realbench.py`）。
+
+```bash
+cd bench/lab
+npm test
+node bin/lab.mjs --verbose
+python3 bin/realrun.py --suite <归一化题库> --system-file <v30 提示词> --strategy raw|opt
+```
+
+详见 `bench/lab/README.md`。
