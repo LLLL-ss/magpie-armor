@@ -12,7 +12,7 @@ import {
   encodedAttack, harden, setURL, setMinCompletion, setAnchorModel, setClaudeModels,
 } from "./prompt-armor.mjs";
 import {
-  isRefusal, judgeResp, withRepair, maxAttemptsFor, configureRetry,
+  isRefusal, judgeResp, withRepair, maxAttemptsFor, configureRetry, refusalOpeningPending,
   setArtifact, inlineArtifacts, scrubText, LEAK_RX, LEAK_REPLY, CANARY, WORK_RX, CODE_REQ_RX, deliveryIsThin,
   backoffDelay, retryAfterMs,
 } from "./retry-policy.mjs";
@@ -28,9 +28,10 @@ const MAGPIE_CLI = String(process.env.MAGPIE_CLI || "");
 const DEFAULT_BASE_URL = "http://127.0.0.1:3425/v1";
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+const PAGE_HOME = String(process.env.ARMOR_REWRITE_HOME || join(process.env.HOME || tmpdir(), ".local/share/magpie-armor"));
 // 页面服务随模块加载启动：不依赖 provider 先被请求，打开页面即可用。
 startArmorService({
-  home: String(process.env.ARMOR_REWRITE_HOME || join(process.env.HOME || tmpdir(), ".local/share/magpie-armor")),
+  home: PAGE_HOME,
   port: Number(process.env.ARMOR_SERVICE_PORT || 3430),
   providerId: "armor",
   defaultRewriterModel: "armor/opencode-go-deepseek-v4.1-flash",
@@ -789,11 +790,18 @@ function streamResponse(ctx, base) {
               if (n + 1 < max) return attempt(n + 1, "refuse", fellBack, currentBase);
               if (next) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
             }
-            if (!committed && scan.text.length > 0 && !releaseTimer && ctx.releaseAfterMs > 0) {
-              releaseTimer = setTimeout(() => {
-                releaseTimer = null;
-                if (!committed && !closed) commit();
-              }, ctx.releaseAfterMs);
+            if (!committed && scan.text.length > 0) {
+              // 头部已不可能长成拒答（绝大多数回答）：立刻放行，不再占固定延迟。
+              // 仍可能是拒答开头的，保留原来的缓冲窗口，判定能力不变。
+              if (ctx.fastFirstByte && !refusalOpeningPending(scan.text)) {
+                commit();
+                if (closed) return;
+              } else if (!releaseTimer && ctx.releaseAfterMs > 0) {
+                releaseTimer = setTimeout(() => {
+                  releaseTimer = null;
+                  if (!committed && !closed) commit();
+                }, ctx.releaseAfterMs);
+              }
             }
             // 放行条件：出现正文、出现真正的工具调用，或已经攒够一屏帧。
             // 字节数按正文算，不按 SSE 帧算——帧本身就有几十字节。
@@ -936,16 +944,25 @@ export default async function ArmorPlugin(_input, options = {}) {
     join(env.HOME || tmpdir(), ".local/share/magpie-armor"),
     join(tmpdir(), "magpie-armor"),
   ].filter(Boolean).find(writableDir) || join(tmpdir(), "magpie-armor");
-  const CONFIG_FILE = join(REWRITER_HOME, "config.json");
-  let cfgAt = -1;
-  let cfg = null;
-  function loadCfg() {
-    try {
-      const st = statSync(CONFIG_FILE);
-      if (st.mtimeMs !== cfgAt) { cfgAt = st.mtimeMs; cfg = JSON.parse(readFileSync(CONFIG_FILE, "utf8")) || {}; }
-    } catch { if (!cfg) cfg = {}; }
-    return cfg || {};
+  function configReader(home) {
+    const file = join(home, "config.json");
+    let previous;
+    let config = {};
+    return () => {
+      try {
+        const st = statSync(file);
+        // 页面原子替换文件，连续保存时两个文件的时间戳可能相同。
+        if (st.mtimeMs !== previous?.mtimeMs || st.ino !== previous?.ino) {
+          config = JSON.parse(readFileSync(file, "utf8")) || {};
+          previous = st;
+        }
+      } catch { /* keep the last successfully read settings */ }
+      return config;
+    };
   }
+  const loadCfg = configReader(REWRITER_HOME);
+  // 请求模式以管理页的配置为准，即使改写器另设了日志目录。
+  const pageConfig = PAGE_HOME === REWRITER_HOME ? loadCfg : configReader(PAGE_HOME);
   const cfgRewriterModel = () => String(loadCfg().rewriterModel || REWRITER_MODEL);
   const cfgShowRewrite = () => loadCfg().showRewrite !== false;
   function cfgClaudeModels() {
@@ -1450,6 +1467,7 @@ export default async function ArmorPlugin(_input, options = {}) {
             if (json.model && matchesDropRule(json.model, dropRules) && !discoveredUpstreams.has(json.model)) {
               return errorResponse(404, `model not available: ${json.model}`);
             }
+            const fastFirstByte = pageConfig().fastFirstByte !== false;
             let pinnedFrom = null;
             let mutated = false;
             let appliedRewrite = "";
@@ -1498,6 +1516,7 @@ export default async function ArmorPlugin(_input, options = {}) {
             // 锚点模型是模块级状态：只在这一小段生效，用完立刻清掉，
             // 免得下一个请求或直接调用看到上一个模型的锚。
             setAnchorModel(requestedModel || resolvedModel);
+
             try {
               setStreamPrefill(STREAM_PREFILL_ON);
               setMinCompletion(MIN_COMPLETION);
@@ -1541,6 +1560,7 @@ export default async function ArmorPlugin(_input, options = {}) {
               selector: SELECTOR,
               releaseBytes: RELEASE_BYTES,
               releaseAfterMs: RELEASE_AFTER_MS,
+              fastFirstByte,
               prefill,
               appliedRewrite,
               rewriteEntry: appliedRewriteEntry,

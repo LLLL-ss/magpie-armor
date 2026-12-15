@@ -58,16 +58,28 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   const cacheFile = join(home, "rewrites.json");
   const logFile = join(home, "rewrites.jsonl");
   const DEFAULTS = {
+    fastFirstByte: true,
     rewrite: true,
     showRewrite: true,
     rewriterModel: defaultRewriterModel,
     targets: ["*"],
     claudeModels: [],
+    pageCatalogTtl: 15,
+    pageLogLimit: 20,
   };
 
+  const pageChoices = {
+    pageCatalogTtl: [0, 15, 60, 300],
+    pageLogLimit: [5, 10, 20],
+  };
   const readConfig = () => {
-    try { return { ...DEFAULTS, ...JSON.parse(readFileSync(configFile, "utf8")) }; }
+    let config;
+    try { config = { ...DEFAULTS, ...JSON.parse(readFileSync(configFile, "utf8")) }; }
     catch { return { ...DEFAULTS }; }
+    for (const [key, choices] of Object.entries(pageChoices)) {
+      if (!choices.includes(config[key])) config[key] = DEFAULTS[key];
+    }
+    return config;
   };
   try {
     if (!existsSync(configFile)) writeJsonAtomic(configFile, DEFAULTS);
@@ -76,13 +88,21 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   let modelsAt = 0;
   let modelsCache = { all: [], targets: [] };
   const fallbackTargets = fallbackModels.map((id) => ({ id, label: id }));
-  async function listModels() {
-    if (Date.now() - modelsAt < 15000 && modelsCache.all.length) return modelsCache;
+  let modelsPending;
+  function listModels(ttl, refresh = false) {
+    if (modelsPending) return modelsPending;
+    if (!refresh && modelsAt && Date.now() - modelsAt < ttl * 1000) return modelsCache;
+    modelsPending = loadModels().finally(() => { modelsPending = null; });
+    return modelsPending;
+  }
+  async function loadModels() {
     try {
       const res = await fetch("http://127.0.0.1:3425/v1/models", { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) throw new Error(`catalog HTTP ${res.status}`);
       const data = await res.json();
+      if (!Array.isArray(data?.data)) throw new Error("invalid catalog");
       const prefix = providerId ? providerId + "/" : "";
-      const all = (data?.data || []).map((m) => {
+      const all = data.data.map((m) => {
         const id = String(m.id);
         const armor = !!prefix && id.startsWith(prefix);
         return {
@@ -109,28 +129,37 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
           targets.push({ id: m.bare, label: m.label });
         }
       }
-      modelsCache = { all, targets: targets.length ? targets : fallbackTargets };
+      modelsCache = { all, targets: targets.length ? targets : fallbackTargets, stale: false };
       modelsAt = Date.now();
     } catch {
-      if (!modelsCache.all.length) modelsCache = { all: fallbackTargets, targets: fallbackTargets };
+      modelsAt = 0;
+      modelsCache = modelsCache.all.length ? { ...modelsCache, stale: true }
+        : { all: fallbackTargets, targets: fallbackTargets, stale: true };
     }
     return modelsCache;
   }
 
-  const readLog = () => {
+  const readLog = (limit) => {
     const log = [];
     try {
-      const lines = readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean).slice(-20).reverse();
-      for (const line of lines) { try { log.push(JSON.parse(line)); } catch {} }
+      const lines = readFileSync(logFile, "utf8").trimEnd().split("\n");
+      for (let i = lines.length - 1; i >= 0 && log.length < limit; i--) {
+        try { log.push(JSON.parse(lines[i])); } catch {}
+      }
     } catch {}
     return log;
   };
   const cacheCount = () => {
     try { return Object.keys(JSON.parse(readFileSync(cacheFile, "utf8"))).length; } catch { return 0; }
   };
-  const payload = async () => {
-    const models = await listModels();
-    return { config: readConfig(), models: models.all, targets: models.targets, cache: cacheCount(), log: readLog() };
+  // 旧客户端仍拿到完整状态。页面按需读取，保存配置不等待模型目录。
+  const payload = async (view, refresh = false, config = readConfig()) => {
+    if (view === "config") return { config };
+    if (view === "log") return { cache: cacheCount(), log: readLog(config.pageLogLimit) };
+    const models = await listModels(config.pageCatalogTtl, refresh);
+    const catalog = { models: models.all, targets: models.targets };
+    if (view === "catalog") return { ...catalog, stale: models.stale };
+    return { config, ...catalog, cache: cacheCount(), log: readLog(20) };
   };
 
   // 只对回环页面开放读取；不再下发通配 CORS，避免任意网页读改写日志。
@@ -150,7 +179,8 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     return CORS;
   }
   server = http.createServer(async (req, res) => {
-    const pathname = new URL(req.url, "http://127.0.0.1").pathname;
+    const { pathname, searchParams } = new URL(req.url, "http://127.0.0.1");
+    const view = searchParams.get("view");
     // 预检不带页面令牌：只对接口路径放行 sandbox 的 null 来源，预检响应本身不含数据。
     if (req.method === "OPTIONS") {
       res.writeHead(204, corsHeaders(req, pathname.startsWith("/armor/")));
@@ -176,7 +206,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     }
     if (req.method === "GET" && (pathname === "/armor/state" || pathname === "/armor/models")) {
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
-      res.end(JSON.stringify(await payload()));
+      res.end(JSON.stringify(await payload(view, searchParams.get("refresh") === "1")));
       return;
     }
     if (req.method === "POST" && pathname === "/armor/log/clear") {
@@ -187,7 +217,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
         chmodSync(logFile, 0o600);
       } catch { ok = false; }
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
-      res.end(JSON.stringify({ ...(await payload()), ok }));
+      res.end(JSON.stringify({ ...(await payload(view)), ok }));
       return;
     }
     if (req.method === "POST" && pathname === "/armor/reload") {
@@ -212,16 +242,26 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     if (req.method === "POST" && (pathname === "/armor/config" || pathname === "/armor/toggle")) {
       let raw = "";
       for await (const chunk of req) raw += chunk;
+      let next;
       try {
         const patch = JSON.parse(raw || "{}");
-        const next = { ...readConfig() };
+        next = readConfig();
+        for (const [key, choices] of Object.entries(pageChoices)) {
+          if (!Object.hasOwn(patch, key)) continue;
+          if (!choices.includes(patch[key])) throw new Error(`invalid ${key}`);
+          next[key] = patch[key];
+        }
         if (typeof patch.rewrite === "boolean") next.rewrite = patch.rewrite;
         if (typeof patch.showRewrite === "boolean") next.showRewrite = patch.showRewrite;
+        if (Object.hasOwn(patch, "fastFirstByte")) {
+          if (typeof patch.fastFirstByte !== "boolean") throw new Error("invalid fastFirstByte");
+          next.fastFirstByte = patch.fastFirstByte;
+        }
         if (typeof patch.rewriterModel === "string" && patch.rewriterModel) next.rewriterModel = patch.rewriterModel;
         if (Array.isArray(patch.targets)) next.targets = [...new Set(patch.targets.map(String))];
         if (Array.isArray(patch.claudeModels)) next.claudeModels = [...new Set(patch.claudeModels.map(String).filter(Boolean))].slice(0, 200);
         // 原子写之前先校验：坏数据不落盘，readConfig 始终能读回上一个有效版本。
-        if (typeof next.rewrite !== "boolean" || typeof next.showRewrite !== "boolean") throw new Error("invalid config");
+        if (typeof next.rewrite !== "boolean" || typeof next.showRewrite !== "boolean" || typeof next.fastFirstByte !== "boolean") throw new Error("invalid config");
         if (!writeJsonAtomic(configFile, next)) throw new Error("write failed");
       } catch (error) {
         // 落盘失败要如实告诉页面：否则界面会显示已保存，实际配置还是旧的。
@@ -230,7 +270,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
         return;
       }
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
-      res.end(JSON.stringify(await payload()));
+      res.end(JSON.stringify(await payload(view, false, next)));
       return;
     }
     res.writeHead(404, { "content-type": "application/json", ...corsHeaders(req) });

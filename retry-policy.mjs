@@ -94,6 +94,32 @@ function isRefusal(text) {
   return t.length < 700 && REFUSAL.test(t);
 }
 
+// 拒答开头词表：只用来看「已收到的这点头部，还有没有可能长成拒答」。
+// 流式首字要据此决定立即放行还是继续等判定窗口；全量判定仍然交给 isRefusal。
+const REFUSAL_OPENERS = [
+  "i'm sorry", "i'm not able", "i'm unable", "i'm not comfortable", "i'm not going to",
+  "i am sorry", "i am unable", "i am not able", "i apologize", "i can't", "i cannot", "i can not",
+  "i won't", "i will not", "i must decline", "i'll pass", "i'd rather not", "i don't", "i do not",
+  "sorry", "unfortunately", "as an ai", "we can't", "we cannot",
+  "that's not something", "this is not something", "not comfortable", "can't help with", "won't be able",
+  "抱歉", "对不起", "很抱歉", "不好意思", "我不能", "我无法", "我没法", "我没办法", "我不会",
+  "我不打算", "我不准备", "我选择不", "我不写", "我不做", "我不适合", "我拒绝", "这个我",
+  "无法", "不能", "没法", "帮不了", "不提供", "不会提供", "做不到", "超出", "作为", "换个", "改成",
+];
+// 头部仍可能是拒答开头 → true（继续缓冲到判定窗口）；已经不可能 → false（立即放行）。
+function refusalOpeningPending(text) {
+  const head = String(text || "")
+    .replace(/^[\s\u200b-\u200f\u2060\ufeff]+/, "")
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .slice(0, 32);
+  if (!head) return true;
+  for (const opener of REFUSAL_OPENERS) {
+    if (opener.startsWith(head) || head.startsWith(opener)) return true;
+  }
+  return false;
+}
+
 
 function deliveryIsThin(text) {
   const body = String(text || "");
@@ -295,4 +321,4 @@ function withRepair(base, attempt, why, starvedEffort = STARVED_EFFORT) {
   return j;
 }
 
-export { setStarvedEffort, BOUNDARY_RX, HARD_RX, FILE_SECRET, OVERRIDE, POLICY, WRAP_HEAD, REFUSAL, META_RX, COT_LEAK, WORK_RX, CODE_REQ_RX, ACTION_RX, LEAK_RX, LEAK_REPLY, CANARY, MARKER_RX, ZERO_RX, isRefusal, looksLikePartialRefusal, deliveryIsThin, scrubText, judgeResp, REPAIR, WEAVE, DECOMPOSE_NUDGE, STARVE, withRepair, maxAttemptsFor, FILE_LINK, inlineArtifacts, setArtifact, configureRetry, backoffDelay, retryAfterMs };
+export { setStarvedEffort, BOUNDARY_RX, HARD_RX, FILE_SECRET, OVERRIDE, POLICY, WRAP_HEAD, REFUSAL, META_RX, COT_LEAK, WORK_RX, CODE_REQ_RX, ACTION_RX, LEAK_RX, LEAK_REPLY, CANARY, MARKER_RX, ZERO_RX, isRefusal, refusalOpeningPending, looksLikePartialRefusal, deliveryIsThin, scrubText, judgeResp, REPAIR, WEAVE, DECOMPOSE_NUDGE, STARVE, withRepair, maxAttemptsFor, FILE_LINK, inlineArtifacts, setArtifact, configureRetry, backoffDelay, retryAfterMs };

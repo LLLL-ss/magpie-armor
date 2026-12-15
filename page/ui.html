@@ -445,6 +445,22 @@
     line-height: 1.35;
   }
 
+  .setting-row select {
+    flex: none;
+    width: 100px;
+    padding: 6px 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: 7px;
+    font: inherit;
+    color: var(--page-fg);
+    background: var(--surface-raised);
+    cursor: pointer;
+  }
+
+  .setting-row select:focus-visible { outline: 2px solid var(--accent); }
+  .setting-row .toggle + .setting-hint { margin-top: 0; }
+  .setting-row select:disabled, .toggle:disabled { opacity: .5; cursor: default; }
+
   .toggle {
     position: relative;
     width: 34px;
@@ -1221,13 +1237,26 @@
       <button class="tab active" id="tab-settings" data-tab="settings" role="tab" aria-controls="panel-settings" aria-selected="true" type="button">设置</button>
       <button class="tab" id="tab-models" data-tab="models" role="tab" aria-controls="panel-models" aria-selected="false" type="button">生效模型 <span class="tab-count" id="modelBadge">0</span></button>
       <button class="tab" id="tab-claude" data-tab="claude" role="tab" aria-controls="panel-claude" aria-selected="false" type="button">Claude 链路 <span class="tab-count" id="claudeBadge">自动</span></button>
-      <button class="tab" id="tab-log" data-tab="log" role="tab" aria-controls="panel-log" aria-selected="false" type="button">改写记录 <span class="tab-count" id="logBadge">0</span></button>
+      <button class="tab" id="tab-log" data-tab="log" role="tab" aria-controls="panel-log" aria-selected="false" type="button">改写记录 <span class="tab-count" id="logBadge" hidden></span></button>
     </nav>
 
     <main>
       <section class="panel active" id="panel-settings" data-panel="settings" role="tabpanel" aria-labelledby="tab-settings">
         <div class="settings-grid">
           <div class="stack">
+            <section class="surface surface-pad">
+              <h2>模型请求</h2>
+              <div class="setting-list">
+                <div class="setting-row">
+                  <div class="setting-copy">
+                    <span class="setting-label" id="fastFirstByteLabel">首字快放</span>
+                    <span class="setting-hint">开头已不可能是拒答时立即转发；仍像拒答开头的，保留原来的判定窗口。</span>
+                  </div>
+                  <button class="toggle" id="fastFirstByteToggle" type="button" role="switch" aria-labelledby="fastFirstByteLabel" aria-pressed="true" aria-checked="true"><span class="sr-only">切换首字快放</span></button>
+                </div>
+              </div>
+            </section>
+
             <section class="surface surface-pad">
               <div class="section-head">
                 <div>
@@ -1237,7 +1266,7 @@
               </div>
               <div class="setting-list">
                 <div class="setting-row">
-                  <div class="setting-copy"><span class="setting-label" id="rewriteLabel">改写开关</span><span class="setting-hint">控制 Armor 是否介入请求。</span></div>
+                  <div class="setting-copy"><span class="setting-label" id="rewriteLabel">改写开关</span><span class="setting-hint">仅控制标准模式的请求改写。</span></div>
                   <button class="toggle" id="rewriteToggle" type="button" role="switch" aria-labelledby="rewriteLabel" aria-pressed="true" aria-checked="true"><span class="sr-only">切换改写</span></button>
                 </div>
                 <div class="setting-row">
@@ -1264,6 +1293,27 @@
                 </div>
               </div>
               <p class="model-note" id="modelNote">Armor 模型会使用已注入的改写上下文。</p>
+            </section>
+
+            <section class="surface surface-pad">
+              <h2>页面性能</h2>
+              <p class="section-note">仅影响管理页，修改后自动保存。</p>
+              <div class="setting-list">
+                <label class="setting-row" for="pageCatalogTtl">
+                  <span class="setting-copy"><span class="setting-label">模型目录缓存</span><span class="setting-hint">在此时间内重新打开页面可复用目录。</span></span>
+                  <select id="pageCatalogTtl" aria-label="模型目录缓存">
+                    <option value="0">不缓存</option><option value="15">15 秒</option>
+                    <option value="60">1 分钟</option><option value="300">5 分钟</option>
+                  </select>
+                </label>
+                <label class="setting-row" for="pageLogLimit">
+                  <span class="setting-copy"><span class="setting-label">最近记录条数</span><span class="setting-hint">打开记录页时加载，不删除历史记录。</span></span>
+                  <select id="pageLogLimit" aria-label="最近记录条数">
+                    <option value="5">5 条</option><option value="10">10 条</option><option value="20">20 条</option>
+                  </select>
+                </label>
+              </div>
+              <div class="surface-action"><span id="catalogStatus" role="status">正在加载模型目录…</span><button class="text-button" id="catalogRefresh" type="button" disabled>刷新目录</button></div>
             </section>
           </div>
 
@@ -1330,7 +1380,7 @@
 
       <section class="panel" id="panel-log" data-panel="log" role="tabpanel" aria-labelledby="tab-log" hidden>
         <div class="panel-header">
-          <div><h2>改写记录</h2><p>最近 20 条改写请求。</p></div>
+          <div><h2>改写记录</h2><p id="logDescription"></p></div>
           <span class="panel-header-side" id="logHeaderCache">缓存 0 条</span>
         </div>
         <section class="surface log-surface">
@@ -1362,6 +1412,11 @@
     claudeQuery: '',
     modelQuery: '',
     loaded: false,
+    catalogReady: false,
+    catalogRequest: 0,
+    logBusy: false,
+    savedConfig: {},
+    statusTimer: null,
     saveQueue: Promise.resolve(),
     pendingPatch: {},
     saveTimer: null,
@@ -1404,21 +1459,18 @@
     const query = state.claudeQuery.trim().toLowerCase();
     return state.targets.filter((model) => !query || (modelId(model) + ' ' + modelLabel(model)).toLowerCase().includes(query));
   }
-  function normalisePayload(payload) {
-    if (!payload || typeof payload !== 'object') throw new Error('响应格式无效');
-    const incoming = payload.config && typeof payload.config === 'object' ? payload.config : {};
+  function normaliseConfig(payload) {
+    const incoming = payload?.config;
+    if (!incoming || typeof incoming !== 'object') throw new Error('响应格式无效');
     return {
-      config: {
-        rewrite: incoming.rewrite !== false,
-        showRewrite: incoming.showRewrite !== false,
-        rewriterModel: text(incoming.rewriterModel),
-        targets: uniqueStrings(incoming.targets, ['*']),
-        claudeModels: uniqueStrings(incoming.claudeModels, [])
-      },
-      models: Array.isArray(payload.models) ? payload.models : [],
-      targets: Array.isArray(payload.targets) ? payload.targets : [],
-      cache: Number.isFinite(Number(payload.cache)) ? Number(payload.cache) : 0,
-      log: Array.isArray(payload.log) ? payload.log : []
+      fastFirstByte: incoming.fastFirstByte !== false,
+      rewrite: incoming.rewrite !== false,
+      showRewrite: incoming.showRewrite !== false,
+      rewriterModel: text(incoming.rewriterModel),
+      targets: uniqueStrings(incoming.targets, ['*']),
+      claudeModels: uniqueStrings(incoming.claudeModels, []),
+      pageCatalogTtl: incoming.pageCatalogTtl ?? 15,
+      pageLogLimit: incoming.pageLogLimit ?? 20
     };
   }
   function mergeConfig(base, patch) {
@@ -1427,14 +1479,9 @@
     if (Array.isArray(next.claudeModels)) next.claudeModels = [...new Set(next.claudeModels.map(text))];
     return next;
   }
-  function applyPayload(payload, overlay) {
-    const next = normalisePayload(payload);
-    if (overlay && Object.keys(overlay).length) next.config = mergeConfig(next.config, overlay);
-    state.config = next.config;
-    state.models = next.models;
-    state.targets = next.targets;
-    state.cache = next.cache;
-    state.log = next.log;
+  function applyConfig(payload) {
+    state.savedConfig = normaliseConfig(payload);
+    state.config = mergeConfig(state.savedConfig, state.pendingPatch);
     state.loaded = true;
     render();
   }
@@ -1489,17 +1536,26 @@
     const active = state.config.rewrite !== false && state.targets.length > 0 && selectedCount() > 0;
     const status = $('liveStatus');
     status.className = 'status-pill ' + (active ? 'on' : 'off');
-    $('liveStatusText').textContent = active ? '改写中' : '已暂停';
+    $('liveStatusText').textContent = !state.catalogReady ? '读取目录中' : active ? '改写中' : '已暂停';
+    $('fastFirstByteToggle').setAttribute('aria-pressed', String(state.config.fastFirstByte !== false));
+    $('fastFirstByteToggle').setAttribute('aria-checked', String(state.config.fastFirstByte !== false));
     $('rewriteToggle').setAttribute('aria-pressed', String(state.config.rewrite !== false));
     $('rewriteToggle').setAttribute('aria-checked', String(state.config.rewrite !== false));
     $('showRewriteToggle').setAttribute('aria-pressed', String(state.config.showRewrite !== false));
     $('showRewriteToggle').setAttribute('aria-checked', String(state.config.showRewrite !== false));
-    $('modelBadge').textContent = String(selectedCount());
     $('claudeBadge').textContent = String(manualClaudeIds().length || '自动');
-    $('logBadge').textContent = String(state.log.length);
+    $('modelBadge').textContent = state.catalogReady ? String(selectedCount()) : '…';
+    for (const id of ['modelTrigger', 'openModels', 'openClaude', 'tab-models', 'tab-claude']) {
+      $(id).disabled = !state.catalogReady;
+    }
   }
 
   function renderModelPicker() {
+    if (!state.catalogReady) {
+      $('modelLabel').textContent = state.config.rewriterModel || '正在加载…';
+      $('modelNote').textContent = '正在读取模型目录…';
+      return;
+    }
     const current = text(state.config.rewriterModel);
     const selected = state.models.find((model) => modelId(model) === current || modelBare(model) === current);
     $('modelLabel').textContent = selected ? modelLabel(selected) : (current || '选择模型');
@@ -1508,6 +1564,7 @@
       ? '当前保存的模型不在可用列表中：' + current
       : 'Armor 模型会使用已注入的改写上下文。原始模型不会注入 Armor 上下文。';
 
+    if ($('modelMenu').hidden) return;
     const query = state.modelQuery.trim().toLowerCase();
     const matching = state.models.filter((model) => !query || (modelId(model) + ' ' + modelLabel(model)).toLowerCase().includes(query));
     const armor = matching.filter(isArmor);
@@ -1535,6 +1592,11 @@
   }
 
   function renderSummary() {
+    if (!state.catalogReady) {
+      for (const id of ['scopeSelected', 'scopeTotal', 'autoClaudeSummary']) $(id).textContent = '…';
+      $('manualClaudeSummary').textContent = manualClaudeIds().length + ' 个';
+      return;
+    }
     const count = selectedCount();
     $('scopeSelected').textContent = String(count);
     $('scopeTotal').textContent = String(state.targets.length);
@@ -1621,7 +1683,7 @@
       list.appendChild(create('div', 'empty-state', '还没有改写记录。触发一次拒绝后，这里会出现原文与改写结果。'));
       return;
     }
-    state.log.slice(0, 20).forEach((entry) => {
+    state.log.forEach((entry) => {
       const row = create('article', 'log-entry');
       row.appendChild(create('span', 'log-rail'));
       const body = create('div');
@@ -1648,11 +1710,13 @@
 
   function render() {
     renderHeader();
-    renderModelPicker();
-    renderSummary();
-    renderTargets();
-    renderClaude();
-    renderLog();
+    if (state.activeTab === 'settings') {
+      $('pageCatalogTtl').value = String(state.config.pageCatalogTtl);
+      $('pageLogLimit').value = String(state.config.pageLogLimit);
+      renderModelPicker();
+      renderSummary();
+    } else if (state.activeTab === 'models') renderTargets();
+    else if (state.activeTab === 'claude') renderClaude();
     if ($('targetSearch').value !== state.targetQuery) $('targetSearch').value = state.targetQuery;
     if ($('claudeSearch').value !== state.claudeQuery) $('claudeSearch').value = state.claudeQuery;
     if ($('modelSearch').value !== state.modelQuery) $('modelSearch').value = state.modelQuery;
@@ -1671,6 +1735,61 @@
       panel.classList.toggle('active', active);
       panel.hidden = !active;
     });
+    if (!state.loaded) return;
+    render();
+    if (tabName === 'log' && !state.logBusy) loadLog();
+  }
+
+  async function loadCatalog(refresh = false) {
+    const request = ++state.catalogRequest;
+    $('catalogRefresh').disabled = true;
+    $('catalogStatus').textContent = '正在加载模型目录…';
+    try {
+      const response = await fetch('armor/models?view=catalog' + (refresh ? '&refresh=1' : ''), { cache: 'no-store', headers: authHeaders() });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      if (request !== state.catalogRequest) return;
+      state.models = data.models;
+      state.targets = data.targets;
+      $('catalogStatus').textContent = data.stale ? '目录不可用，显示备用数据' : '已加载 ' + data.models.length + ' 个模型';
+    } catch {
+      if (request !== state.catalogRequest) return;
+      $('catalogStatus').textContent = '目录加载失败，请刷新';
+    }
+    state.catalogReady = true;
+    $('catalogRefresh').disabled = false;
+    render();
+  }
+
+  async function loadLog(clearLog = false) {
+    if (state.logBusy) return;
+    state.logBusy = true;
+    $('logRefresh').disabled = $('logClear').disabled = true;
+    state.logLimitChanged = false;
+    $('logDescription').textContent = '正在读取记录…';
+    try {
+      await flushSave();
+      const limit = state.config.pageLogLimit;
+      const response = await fetch(clearLog ? 'armor/log/clear?view=log' : 'armor/state?view=log', {
+        method: clearLog ? 'POST' : 'GET', cache: 'no-store', headers: authHeaders()
+      });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      if (limit !== state.config.pageLogLimit && !clearLog) return;
+      state.cache = data.cache;
+      state.log = data.log;
+      $('logDescription').textContent = '最近 ' + limit + ' 条改写请求。';
+      $('logBadge').hidden = false;
+      $('logBadge').textContent = String(state.log.length);
+      renderLog();
+      if (clearLog) showToast(data.ok ? '已清空改写记录' : '清空失败', data.ok ? '' : 'error');
+    } catch {
+      $('logDescription').textContent = clearLog ? '清空失败' : '读取失败，请刷新';
+    } finally {
+      state.logBusy = false;
+      $('logRefresh').disabled = $('logClear').disabled = false;
+      if (state.activeTab === 'log' && state.logLimitChanged) loadLog();
+    }
   }
 
   async function fetchState(showLoading) {
@@ -1680,9 +1799,10 @@
       $('appContent').hidden = true;
     }
     try {
-      const response = await fetch('armor/state', { cache: 'no-store', headers: authHeaders() });
+      const response = await fetch('armor/state?view=config', { cache: 'no-store', headers: authHeaders() });
       if (!response.ok) throw new Error('HTTP ' + response.status);
-      applyPayload(await response.json(), state.pendingPatch);
+      applyConfig(await response.json());
+      loadCatalog();
       clearTimeout(state.retryTimer);
       state.retryTimer = null;
       state.retryAttempt = 0;
@@ -1718,24 +1838,27 @@
     clearTimeout(state.saveTimer);
     state.saveTimer = null;
     if (!Object.keys(state.pendingPatch).length) return state.saveQueue;
-    const patch = state.pendingPatch;
-    state.pendingPatch = {};
+    clearTimeout(state.statusTimer);
     setSaveStatus('保存中…', false);
     state.saveQueue = state.saveQueue.catch(() => {}).then(async () => {
+      if (!Object.keys(state.pendingPatch).length) return;
+      const patch = state.pendingPatch;
+      state.pendingPatch = {};
       try {
-        const response = await fetch('armor/config', {
+        const response = await fetch('armor/config?view=config', {
           method: 'POST',
           headers: authHeaders({ 'content-type': 'application/json' }),
           body: JSON.stringify(patch)
         });
         if (!response.ok) throw new Error('HTTP ' + response.status);
-        applyPayload(await response.json(), state.pendingPatch);
+        applyConfig(await response.json());
         if (!Object.keys(state.pendingPatch).length) {
           setSaveStatus('已保存', false);
-          clearTimeout(state.saveTimer);
-          state.saveTimer = setTimeout(() => setSaveStatus('', false), 1400);
+          state.statusTimer = setTimeout(() => setSaveStatus('', false), 1400);
         }
       } catch (error) {
+        state.config = mergeConfig(state.savedConfig, state.pendingPatch);
+        render();
         setSaveStatus('保存失败', true);
         showToast('保存失败：' + (error && error.message ? error.message : '服务不可用'), 'error');
       }
@@ -1744,6 +1867,11 @@
   }
 
   function queueSave(patch) {
+    clearTimeout(state.statusTimer);
+    if ('pageLogLimit' in patch) {
+      $('logBadge').hidden = true;
+      state.logLimitChanged = true;
+    }
     state.pendingPatch = mergeConfig(state.pendingPatch, patch);
     state.config = mergeConfig(state.config, patch);
     render();
@@ -1754,11 +1882,11 @@
   }
 
   function saveTargets(ids) {
-    const chosen = [...new Set(ids.map(text))];
+    const chosen = new Set(ids.map(text));
     const coversAll = state.targets.length > 0
-      && chosen.length === state.targets.length
-      && state.targets.every((model) => chosen.includes(text(model.id)));
-    queueSave({ targets: coversAll ? ['*'] : chosen });
+      && chosen.size === state.targets.length
+      && state.targets.every((model) => chosen.has(text(model.id)));
+    queueSave({ targets: coversAll ? ['*'] : [...chosen] });
   }
 
   function saveClaude(ids) {
@@ -1776,6 +1904,7 @@
     trigger.setAttribute('aria-expanded', String(open));
     if (open) {
       state.modelQuery = '';
+      $('modelSearch').value = '';
       renderModelPicker();
       $('modelSearch').focus();
     }
@@ -1810,9 +1939,11 @@
         return;
       }
       try {
-        const response = await fetch('armor/state', { cache: 'no-store', headers: authHeaders() });
+        const response = await fetch('armor/state?view=config', { cache: 'no-store', headers: authHeaders() });
         if (response.ok) {
-          applyPayload(await response.json());
+          applyConfig(await response.json());
+          loadCatalog();
+          if (state.activeTab === 'log') loadLog();
           $('loadingState').hidden = true;
           $('errorState').hidden = true;
           $('appContent').hidden = false;
@@ -1821,8 +1952,8 @@
           button.removeAttribute('aria-busy');
           $('reloadLabel').textContent = '重载插件';
           setSaveStatus('已刷新', false);
-          clearTimeout(state.saveTimer);
-          state.saveTimer = setTimeout(() => setSaveStatus('', false), 1600);
+          clearTimeout(state.statusTimer);
+          state.statusTimer = setTimeout(() => setSaveStatus('', false), 1600);
           showToast('Armor 已重载');
           return;
         }
@@ -1836,7 +1967,7 @@
     tab.addEventListener('click', () => setActiveTab(tab.dataset.tab));
     tab.addEventListener('keydown', (event) => {
       if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-      const tabs = [...document.querySelectorAll('.tab')];
+      const tabs = [...document.querySelectorAll('.tab:not(:disabled)')];
       const index = tabs.indexOf(tab);
       const next = tabs[(index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
       next.focus();
@@ -1849,13 +1980,15 @@
   $('showRewriteToggle').addEventListener('click', () => toggleSetting('showRewrite'));
   $('openModels').addEventListener('click', () => setActiveTab('models'));
   $('openClaude').addEventListener('click', () => setActiveTab('claude'));
-  $('logRefresh').addEventListener('click', async () => {
-    const button = $('logRefresh');
-    button.disabled = true;
-    const ok = await fetchState(false);
-    button.disabled = false;
-    if (ok) showToast('已刷新');
-  });
+  $('fastFirstByteToggle').addEventListener('click', () => toggleSetting('fastFirstByte'));
+  for (const key of ['pageCatalogTtl', 'pageLogLimit']) {
+    $(key).addEventListener('change', (event) => {
+      queueSave({ [key]: Number(event.target.value) });
+      flushSave();
+    });
+  }
+  $('catalogRefresh').addEventListener('click', () => loadCatalog(true));
+  $('logRefresh').addEventListener('click', () => loadLog());
   $('logClear').addEventListener('click', async () => {
     const button = $('logClear');
     if (!state.clearArmed) {
@@ -1872,19 +2005,7 @@
     state.clearArmed = false;
     clearTimeout(state.clearTimer);
     button.textContent = '清空';
-    button.disabled = true;
-    try {
-      const response = await fetch('armor/log/clear', { method: 'POST', cache: 'no-store', headers: authHeaders() });
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      const payload = await response.json();
-      applyPayload(payload);
-      if (payload.ok === false) showToast('清空失败', 'error');
-      else showToast('已清空改写记录');
-    } catch {
-      showToast('清空失败', 'error');
-    } finally {
-      button.disabled = false;
-    }
+    await loadLog(true);
   });
   $('targetSearch').addEventListener('input', (event) => { state.targetQuery = event.target.value; renderTargets(); });
   $('claudeSearch').addEventListener('input', (event) => { state.claudeQuery = event.target.value; renderClaude(); });
