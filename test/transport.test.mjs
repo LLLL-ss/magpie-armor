@@ -260,6 +260,64 @@ test("config exposes every gateway model and maps it upstream", async (t) => {
   assert.equal(server.requests[1].headers.authorization, "Bearer fixture-key");
 });
 
+test("discovered names keep the original supplier from Magpie gateway labels", async (t) => {
+  const catalog = {
+    object: "list",
+    data: [
+      {
+        id: "raccoon/sn-deepseek-v4-1-flash-1214",
+        display_name: "DeepSeek-V4.1-Flash-1214",
+        magpie_label: "DeepSeek-V4.1-Flash-1214 · 商汤小浣熊",
+        context_length: 500000,
+        max_output_tokens: 100000,
+      },
+      {
+        id: "xingchi-auto/gpt-6.3-astra",
+        display_name: "GPT-6.3 Astra · 1x（GPT公益）",
+        magpie_label: "GPT-6.3 Astra · 1x（GPT公益） · 星驰 Xingchi · 自动注册",
+        context_length: 1050000,
+        max_output_tokens: 128000,
+      },
+      {
+        id: "label-only/model",
+        magpie_label: "Model From Label · 快乐小站",
+        context_length: 64000,
+        max_output_tokens: 8000,
+      },
+      { id: "plain/model", display_name: "Plain Model", context_length: 64000, max_output_tokens: 8000 },
+    ],
+  };
+  const server = await fixture(t, json(200, catalog), json(200, catalog));
+  const hook = await ArmorPlugin({}, {
+    baseURL: server.baseURL,
+    providerId: "armorplug",
+    apiKey: "fixture-key",
+    minCompletion: 20,
+    maxAttempts: 2,
+    attemptTimeoutMs: 2000,
+  });
+  const config = {};
+  await hook.config(config);
+  const models = config.provider.armorplug.models;
+  assert.equal(models["raccoon-sn-deepseek-v4-1-flash-1214"].name, "商汤小浣熊 · DeepSeek-V4.1-Flash-1214");
+  assert.equal(
+    models["xingchi-auto-gpt-6.3-astra"].name,
+    "星驰 Xingchi · 自动注册 · GPT-6.3 Astra · 1x（GPT公益）",
+  );
+  assert.equal(models["label-only-model"].name, "快乐小站 · Model From Label");
+  // 没有 magpie_label 的上游保持原来的显示名，不受影响。
+  assert.equal(models["plain-model"].name, "Plain Model");
+  // 显示名变了，模型 id 和上游映射不变。
+  assert.deepEqual(
+    Object.keys(models).sort(),
+    ["label-only-model", "plain-model", "raccoon-sn-deepseek-v4-1-flash-1214", "xingchi-auto-gpt-6.3-astra"],
+  );
+  const refreshed = await hook.provider.models({ models });
+  assert.equal(refreshed["raccoon-sn-deepseek-v4-1-flash-1214"].name, "商汤小浣熊 · DeepSeek-V4.1-Flash-1214");
+  assert.equal(refreshed["raccoon-sn-deepseek-v4-1-flash-1214"].api.id, "raccoon/sn-deepseek-v4-1-flash-1214");
+  assert.equal(refreshed["plain-model"].name, "Plain Model");
+});
+
 test("provider.models refreshes additions and removals", async (t) => {
   const server = await fixture(t,
     json(200, { object: "list", data: [
