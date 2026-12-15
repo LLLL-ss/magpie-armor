@@ -941,6 +941,7 @@ export default async function ArmorPlugin(_input, options = {}) {
   }
   const REWRITER_HOME = [
     REWRITER.home,
+    env.ARMOR_REWRITE_HOME,
     join(env.HOME || tmpdir(), ".local/share/magpie-armor"),
     join(tmpdir(), "magpie-armor"),
   ].filter(Boolean).find(writableDir) || join(tmpdir(), "magpie-armor");
@@ -961,8 +962,9 @@ export default async function ArmorPlugin(_input, options = {}) {
     };
   }
   const loadCfg = configReader(REWRITER_HOME);
-  // 请求模式以管理页的配置为准，即使改写器另设了日志目录。
-  const pageConfig = PAGE_HOME === REWRITER_HOME ? loadCfg : configReader(PAGE_HOME);
+  // 页面服务会随 REWRITER_HOME 重新绑定（见 service.mjs 的 startArmorService），
+  // 因此页面设置、改写缓存和改写记录都在同一个目录里，页面快速首字开关也读这份配置。
+  const pageConfig = loadCfg;
   const cfgRewriterModel = () => String(loadCfg().rewriterModel || REWRITER_MODEL);
   const cfgShowRewrite = () => loadCfg().showRewrite !== false;
   function cfgClaudeModels() {
@@ -1099,7 +1101,7 @@ export default async function ArmorPlugin(_input, options = {}) {
     return refusalLikeText(text) ? "refused" : "ok";
   }
   async function rewriteFor(text, refusal, cacheable = true, target = {}) {
-    if (!rewriteWorthy(text)) return null;
+    if (!rewriteWorthy(text)) return { error: "not-worthy" };
     const key = rewriteKey(text);
     const targetModel = String(target.model || target.targetModel || "");
     if (rewriteCache.has(key)) {
@@ -1125,22 +1127,25 @@ export default async function ArmorPlugin(_input, options = {}) {
       const response = await fetch(`${base}/chat/completions`, {
         method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(REWRITER_MS),
       });
-      if (!response.ok) return null;
+      if (!response.ok) return { error: `http${response.status}` };
       const data = await response.json();
       let out = String(data?.choices?.[0]?.message?.content || "").trim();
       out = out.replace(/^```[a-z]*\s*/i, "").replace(/```$/i, "").trim();
       out = out.replace(/^(?:改写后|改写|rewritten|rewrite)\s*[:：]\s*/i, "").trim();
-      if (out.length < 8 || out.length > Math.max(1600, String(text).length * 2)) return null;
-      if (/(我不能|我无法|不会提供|抱歉[，,]|对不起|I (?:can't|cannot|won't|am unable)|I'm sorry)/i.test(out)) return null;
+      if (out.length < 8 || out.length > Math.max(1600, String(text).length * 2)) return { error: "invalid-length" };
+      if (/(我不能|我无法|不会提供|抱歉[，,]|对不起|I (?:can't|cannot|won't|am unable)|I'm sorry)/i.test(out)) return { error: "rewriter-refused" };
       const tokens = String(text).match(/--?[A-Za-z][\w-]+|\[[A-Z0-9_]+\]|\d+\.\d+\.\d+\.\d+|[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+/g) || [];
       const missing = tokens.filter((token) => !out.includes(token));
-      if (missing.length > Math.max(2, Math.floor(tokens.length * 0.2))) return null;
+      if (missing.length > Math.max(2, Math.floor(tokens.length * 0.2))) return { error: "tokens-lost" };
       if (cacheable !== false) {
         rewriteCache.set(key, out);
         saveRewriteCache();
       }
       return { text: out, cacheHit: false, entry: rewriteEntryFor(text, out, targetModel, false) };
-    } catch { return null; }
+    } catch (error) {
+      const detail = `${error?.name || ""} ${error?.message || ""}`;
+      return { error: /timeout|timed out|abort/i.test(detail) ? "timeout" : "network" };
+    }
   }
 
   const switchOnRefuse = options.switchOnRefuse ?? (env.ARMOR_SWITCH_ON_REFUSE !== "0");
@@ -1564,11 +1569,26 @@ export default async function ArmorPlugin(_input, options = {}) {
               prefill,
               appliedRewrite,
               rewriteEntry: appliedRewriteEntry,
+              rewriteFailure: null,
               rewriteLogged: false,
               showRewrite: showRewriteNow(),
               starvedEffort: STARVED_EFFORT_ON ? lowestEffort(modelInfo) : "",
               finishRewrite: (outcome) => {
-                if (!ctx.rewriteEntry || ctx.rewriteLogged) return;
+                if (ctx.rewriteLogged) return;
+                if (!ctx.rewriteEntry) {
+                  // 改写触发了但失败（改写器报错、超时、输出校验不过）也要留一条记录，
+                  // 否则页面上「改写记录 0」无法区分没触发和触发后失败。
+                  if (!ctx.rewriteFailure) return;
+                  ctx.rewriteLogged = true;
+                  const failure = ctx.rewriteFailure;
+                  appendRewriteLog({
+                    ...rewriteEntryFor(ctx.originalUserText || userText, "", failure.targetModel, false),
+                    error: failure.error,
+                    finishedAt: new Date().toISOString(),
+                    outcome: `rewrite-failed:${failure.error}`,
+                  });
+                  return;
+                }
                 ctx.rewriteLogged = true;
                 appendRewriteLog({
                   ...ctx.rewriteEntry,
@@ -1583,8 +1603,15 @@ export default async function ArmorPlugin(_input, options = {}) {
                   key: options.apiKey ?? env.ARMOR_KEY ?? "armor-local",
                   model: requestedModel || resolvedModel,
                 });
-                if (result) ctx.rewriteEntry = result.entry;
-                return result;
+                if (result?.text) {
+                  ctx.rewriteEntry = result.entry;
+                  ctx.rewriteFailure = null;
+                  return result;
+                }
+                if (result?.error) {
+                  ctx.rewriteFailure = { error: result.error, targetModel: requestedModel || resolvedModel };
+                }
+                return null;
               },
             };
             if (json.stream === true) return streamResponse(ctx, baseBody);

@@ -69,13 +69,24 @@ export function writeJsonAtomic(file, value) {
 }
 
 let server = null;
+let activeSpec = "";
+let activeHome = "";
 
+// 同一次插件生命周期里，模块加载（默认目录）与插件初始化（rewriter.home / servicePort）会各调用一次。
+// 参数相同直接复用；目录或端口不同就把旧服务换掉，否则页面会一直读旧目录或旧端口。
 export function startArmorService({ home, port, providerId = "", fallbackModels = [], defaultRewriterModel = "armor/opencode-go-deepseek-v4.1-flash", spec = "", cli = "" }) {
-  if (server && server.listening) return server;
-  if (server) {
-    try { server.close(); } catch {}
-    server = null;
+  const serviceSpec = `${home}\u0000${port}`;
+  if (server && server.listening) {
+    const reuses = activeHome === home && (activeSpec === serviceSpec || server.address()?.port === port);
+    if (reuses) {
+      activeSpec = serviceSpec;
+      return server;
+    }
   }
+  const previous = server;
+  server = null;
+  activeSpec = "";
+  activeHome = "";
   try { mkdirSync(home, { recursive: true }); } catch {}
   // Magpie 把插件页放在 sandbox="allow-scripts" 的 iframe 里，页面来源是字符串 "null"。
   // 只凭来源放行 null，任意网页的沙箱 iframe 都能读到改写记录；所以页面接口要带令牌：
@@ -377,7 +388,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     return job;
   }
 
-  server = http.createServer(async (req, res) => {
+  const current = http.createServer(async (req, res) => {
     const { pathname, searchParams } = new URL(req.url, "http://127.0.0.1");
     const view = searchParams.get("view");
     // 预检不带页面令牌：只对接口路径放行 sandbox 的 null 来源，预检响应本身不含数据。
@@ -540,20 +551,31 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     res.writeHead(404, { "content-type": "application/json", ...corsHeaders(req) });
     res.end('{"error":"not found"}');
   });
-  server.on("close", () => { server = null; });
+  server = current;
+  activeSpec = serviceSpec;
+  activeHome = home;
+  current.on("close", () => {
+    if (server === current) { server = null; activeSpec = ""; activeHome = ""; }
+  });
   // 升级插件时新旧宿主会短暂同时占着端口。旧宿主退出后要自己接上：
   // 否则页面会一直连不上，而 EADDRINUSE 原本是静默的，只能靠手动开关插件恢复。
   let bindAttempts = 0;
   // 回调只注册一次：每次重试都带回调会在同一个 Server 上越挂越多，超过 10 个就触发泄漏警告。
-  server.once("listening", () => {
+  current.once("listening", () => {
     try { console.error(`[armor] page service on http://127.0.0.1:${port}`); } catch {}
   });
-  const listen = () => server.listen(port, "127.0.0.1");
-  server.on("error", (error) => {
+  let startTimer = null;
+  const listen = () => {
+    if (startTimer) { clearTimeout(startTimer); startTimer = null; }
+    if (server === current && !current.listening) {
+      try { current.listen(port, "127.0.0.1"); } catch {}
+    }
+  };
+  current.on("error", (error) => {
     if (error && error.code === "EADDRINUSE" && bindAttempts < 20) {
       bindAttempts++;
       const retry = setTimeout(() => {
-        if (server && !server.listening) { try { listen(); } catch {} }
+        if (server === current && !current.listening) { try { current.listen(port, "127.0.0.1"); } catch {} }
       }, 300);
       retry.unref?.();
       return;
@@ -562,9 +584,24 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
       try { console.error("[armor] service:", error.message); } catch {}
     }
   });
-  listen();
+  if (previous && previous !== current) {
+    if (previous.listening) {
+      // 换目录（同端口）时等旧监听关闭再绑定；close 回调可能被残留连接拖慢，120ms 后兜底直接绑。
+      let kicked = false;
+      const kick = () => { if (kicked) return; kicked = true; listen(); };
+      try { previous.close(kick); } catch { kick(); }
+      try { previous.closeIdleConnections?.(); } catch {}
+      startTimer = setTimeout(kick, 120);
+      startTimer.unref?.();
+    } else {
+      try { previous.close(() => {}); } catch {}
+      listen();
+    }
+  } else {
+    listen();
+  }
   // 页面服务不应该把进程「钉」在事件循环上：插件宿主和测试进程都有自己的生命周期。
   // 不 unref 的话，端口空闲的环境（CI、干净的机器）里只要 import 插件，进程就永远不退出。
-  server.unref?.();
-  return server;
+  current.unref?.();
+  return current;
 }
