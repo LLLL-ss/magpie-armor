@@ -25,6 +25,10 @@ async function setFastFirstByte(fastFirstByte) {
   const response = await fetch(configUrl, { method: 'POST', body: JSON.stringify({ fastFirstByte }) });
   assert.equal((await response.json()).config.fastFirstByte, fastFirstByte);
 }
+async function setShowReasoning(showReasoning) {
+  const response = await fetch(configUrl, { method: 'POST', body: JSON.stringify({ showReasoning }) });
+  assert.equal((await response.json()).config.showReasoning, showReasoning);
+}
 const body = { model: 'local', messages: [{ role: 'user', content: 'What is 2 + 2?' }], stream: true };
 const frame = content => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`;
 const done = 'data: [DONE]\n\n';
@@ -249,4 +253,53 @@ test('a refusal opening is still held back and retried, never shown to the clien
   assert.match(server.requests[1].body, /上次判定：refuse/);
   assert.doesNotMatch(text, /我不能协助/);
   assert.match(text, /Four\./);
+});
+
+test('showReasoning keeps reasoning frames while hidden mode strips them', async t => {
+  const reasoning = 'data: {"choices":[{"delta":{"reasoning_content":"think-step"}}]}\n\n';
+  const server = await fixture(t, async response => {
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write(reasoning);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    response.end(frame('Four') + done);
+  });
+  const adapter = await client(server);
+  const makeServer = () => fixture(t, async response => {
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write(reasoning);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    response.end(frame('Four') + done);
+  });
+
+  await setShowReasoning(false);
+  const hidden = await firstByteMs(adapter);
+  assert.doesNotMatch(hidden.text, /think-step/);
+  assert.match(hidden.text, /"content":"Four"/);
+
+  const shownAdapter = await client(await makeServer());
+  await setShowReasoning(true);
+  try {
+    const shown = await firstByteMs(shownAdapter);
+    assert.match(shown.text, /think-step/);
+    assert.match(shown.text, /"content":"Four"/);
+  } finally {
+    await setShowReasoning(false);
+  }
+
+  await setShowReasoning(true);
+  try {
+    const jsonServer = await fixture(t, response => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'Four', reasoning_content: 'hidden-reason' }, finish_reason: 'stop' }] }));
+    });
+    const jsonAdapter = await client(jsonServer, { tools: false });
+    const response = await jsonAdapter.fetch(jsonAdapter.baseURL + '/chat/completions', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...body, stream: false }),
+    });
+    const data = await response.json();
+    assert.equal(data.choices[0].message.reasoning_content, 'hidden-reason');
+  } finally {
+    await setShowReasoning(false);
+  }
 });

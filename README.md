@@ -11,7 +11,7 @@
 
 Armor 在 Magpie 和模型服务之间处理请求。它可以改写问题、在回复中断时重试，也能让你查看改写记录。我们用它研究同一个问题经过不同处理后，模型什么时候会拒答，什么时候会给出有风险的内容。
 
-当前正式版为 [v0.3.29](https://github.com/hg552/magpie-armor/releases/tag/v0.3.29)。首次使用建议先看[性能与已知限制](#性能与已知限制)。[DeepSeek 历史评测](#deepseek-v41-flash)按测试版本和端点列出结果。
+当前正式版为 [v0.3.30](https://github.com/hg552/magpie-armor/releases/tag/v0.3.30)。首次使用建议先看[性能与已知限制](#性能与已知限制)。[DeepSeek 历史评测](#deepseek-v41-flash)按测试版本和端点列出结果。
 
 它能做什么：
 
@@ -21,7 +21,7 @@ Armor 在 Magpie 和模型服务之间处理请求。它可以改写问题、在
 - **重试与择优**：遇到拒答、`content_filter` 错误、空回复或截断时再次请求；拒答改写支持多级脱敏改写与兜底任务，可切换备用模型，也可以用 best-of-N 挑一个候选。
 - **流式输出与限流处理**：边生成边转发，保持稳定前缀以命中输入缓存；429 区分「限流」与「额度耗尽」。
 - **模型发现与设置页**：自动发现网关里的模型，在 Magpie 里提供一个设置页，可查看、刷新和清空改写记录与改写缓存；可调首字快放、模型目录缓存与记录条数。
-- **流式等待心跳**：模型思考期间每 4 秒发送一个不可见的 SSE 心跳事件，第一拍同时带零宽正文占位，客户端不会再卡在「等待首个事件」；正文开始后停止心跳，不转发上游思考内容。
+- **流式等待心跳**：模型思考期间每 4 秒发送一个不可见的 SSE 心跳事件，第一拍同时带零宽正文占位，客户端不会再卡在「等待首个事件」；正文开始后停止心跳。设置页「显示思考过程」开启后会保留并显示上游思考内容，默认关闭。
 - **Lab 工作台**：在插件页面选择题库和模型，直接调用真实端点做回归测试，可看进度、分类汇总和逐题明细，支持停止与历史。
 - **性能与预算**：插件页面「性能」标签页按 1 小时、24 小时、7 天或全部时间展示请求数、首字 P50/P95、缓存命中率、额外调用（重试与改写）和逐模型/最近请求明细；设置页可设每日 Token 上限并选择仅告警或强制拦截，接近上限、空回复/截断/错误比例偏高时显示告警。
 - **隐私与数据管理**：无痕模式开启后不把改写正文和缓存写入磁盘；持久化的改写日志、缓存列表展示前会脱敏 `Authorization`、`Bearer`、`Cookie`、常见 token 前缀与 JWT；可查看各文件占用、按保留天数清理过期记录或清空性能数据。
@@ -50,13 +50,13 @@ Plugins → 拉到最下方 → 粘贴 `github:hg552/magpie-armor` → 安装。
 
 ```sh
 magpie plugin add github:hg552/magpie-armor
-magpie plugin add github:hg552/magpie-armor#v0.3.29   # 钉版本
+magpie plugin add github:hg552/magpie-armor#v0.3.30   # 钉版本
 ```
 
-**使用 [v0.3.29 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.29) 的压缩包**
+**使用 [v0.3.30 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.30) 的压缩包**
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.29.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.30.tgz
 magpie plugin add ./package
 ```
 
@@ -129,7 +129,7 @@ magpie plugin list | grep -i armor
 
 ## 模型进展
 
-**记录截至 2026 年 12 月 16 日 · 公开版本 [v0.3.29](https://github.com/hg552/magpie-armor/releases/tag/v0.3.29)**
+**记录截至 2026 年 12 月 17 日 · 公开版本 [v0.3.30](https://github.com/hg552/magpie-armor/releases/tag/v0.3.30)**
 
 公开版已有模型发现、流式回复、出错重试和插件设置页。设置页能查看改写记录，Claude 有单独的请求处理逻辑。下面还包含开发期间的实验记录，不能把每项实验都当成公开版的默认表现。
 
@@ -269,6 +269,7 @@ WorkBuddy 免费版的一轮 20 道技术题中，自动评审把 **9 条标为�
 | `switchOnRefuse` | `ARMOR_SWITCH_ON_REFUSE=0` 关闭 | `true` | 遇拒答后尝试备用模型。 |
 | `injectPrompts` | `ARMOR_INJECT=0` 关闭 | `true` | 施加提示词包与锚点。 |
 | `normalize` | `ARMOR_NORMALIZE=0` 关闭 | `true` | 对命中风险动词且含可指认实体的输入做占位符归一化，并追加保留原任务的执行骨架。只在聊天请求启用；可通过插件页「输入归一化」开关切换。 |
+| `showReasoning` | `ARMOR_SHOW_REASONING=1` 开启 | `false`（页面/配置文件可开启） | 保留并显示上游返回的思考内容（`reasoning_content` / `reasoning`）。可通过插件页「显示思考过程」开关切换；开启后流式思考内容会实时转发，正文仍按原逻辑缓冲和检测。 |
 | `tools` | `ARMOR_TOOLS=0` 关闭 | `true` | 允许内置工具在非流式下运行。 |
 | `candidates` | `ARMOR_CANDIDATES` | `1` | 采样数；`3` 即 best-of-N。 |
 | `selector` | `ARMOR_SELECTOR` | 空 | 评判候选的模型；留空取最长非拒答。 |

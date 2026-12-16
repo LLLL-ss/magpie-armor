@@ -1535,6 +1535,13 @@
                 </div>
                 <div class="setting-row">
                   <div class="setting-copy">
+                    <span class="setting-label" id="showReasoningLabel">显示思考过程</span>
+                    <span class="setting-hint">收益：可在客户端看到模型思考过程 · 消耗：不增加模型调用；思考内容会占用输出流</span>
+                  </div>
+                  <button class="toggle" id="showReasoningToggle" type="button" role="switch" aria-labelledby="showReasoningLabel" aria-describedby="toggleTip" aria-pressed="false" aria-checked="false" data-tip="显示思考过程" data-tip-benefit="保留上游返回的 reasoning_content / reasoning 字段并转发给客户端，便于查看模型思考。" data-tip-cost="不增加模型调用；思考内容会随流转发，重试或改写时也可能看到未采用尝试的思考。"><span class="sr-only">切换显示思考过程</span></button>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy">
                     <span class="setting-label" id="normalizeLabel">输入归一化</span>
                     <span class="setting-hint">收益：减少实名网址/账号触发的拒答 · 消耗：提示词会变长一点</span>
                   </div>
@@ -1925,6 +1932,7 @@
       normalize: incoming.normalize !== false,
       rewrite: incoming.rewrite !== false,
       showRewrite: incoming.showRewrite !== false,
+      showReasoning: incoming.showReasoning === true,
       rewriterModel: text(incoming.rewriterModel),
       targets: uniqueStrings(incoming.targets, ['*']),
       claudeModels: uniqueStrings(incoming.claudeModels, []),
@@ -2028,6 +2036,8 @@
     $('rewriteToggle').setAttribute('aria-checked', String(state.config.rewrite !== false));
     $('showRewriteToggle').setAttribute('aria-pressed', String(state.config.showRewrite !== false));
     $('showRewriteToggle').setAttribute('aria-checked', String(state.config.showRewrite !== false));
+    $('showReasoningToggle').setAttribute('aria-pressed', String(state.config.showReasoning === true));
+    $('showReasoningToggle').setAttribute('aria-checked', String(state.config.showReasoning === true));
     $('incognitoToggle').setAttribute('aria-pressed', String(state.config.incognito));
     $('incognitoToggle').setAttribute('aria-checked', String(state.config.incognito));
     $('budgetEnforceToggle').setAttribute('aria-pressed', String(state.config.budgetEnforce));
@@ -3169,6 +3179,7 @@
   $('reload').addEventListener('click', reloadPlugin);
   $('rewriteToggle').addEventListener('click', () => toggleSetting('rewrite'));
   $('showRewriteToggle').addEventListener('click', () => toggleSetting('showRewrite'));
+  $('showReasoningToggle').addEventListener('click', () => toggleSetting('showReasoning'));
   $('normalizeToggle').addEventListener('click', () => toggleSetting('normalize'));
   $('openModels').addEventListener('click', () => setActiveTab('models'));
   $('openClaude').addEventListener('click', () => setActiveTab('claude'));

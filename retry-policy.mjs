@@ -258,7 +258,7 @@ function inlineArtifacts(text) {
   return extra ? text + extra : text;
 }
 
-function judgeResp(status, raw, strict) {
+function judgeResp(status, raw, strict, keepReasoning = false) {
   let parsed = null;
   try { parsed = JSON.parse(raw.toString("utf8")); } catch {}
   if (status !== 200) return { ok: false, why: `http${status}`, raw };
@@ -275,10 +275,12 @@ function judgeResp(status, raw, strict) {
     parsed.choices.unshift(ch);
     ch.index = 0;
   }
-  for (const ch of parsed.choices) {
-    if (ch && ch.message) {
-      delete ch.message.reasoning_content;
-      delete ch.message.reasoning;
+  if (!keepReasoning) {
+    for (const ch of parsed.choices) {
+      if (ch && ch.message) {
+        delete ch.message.reasoning_content;
+        delete ch.message.reasoning;
+      }
     }
   }
   const msg = parsed.choices[0].message || {};

@@ -326,7 +326,7 @@ async function attemptJSON(ctx, base, attempt, lastWhy, strict, fellBack) {
     }
     throw error;
   }
-  const verdict = judgeResp(response.status, raw, strict);
+  const verdict = judgeResp(response.status, raw, strict, ctx.showReasoning === true);
   if (bodyPrefill && verdict.ok) {
     const message = verdict.parsed?.choices?.[0]?.message;
     if (message && typeof message.content === "string" && message.content && !message.content.startsWith(bodyPrefill)) {
@@ -585,7 +585,7 @@ function streamTiming(start, authEnd, model, report, requestId = "") {
 }
 
 // 只解析一次 SSE。正文到达前就清理每个事件，避免在首字前回放整段推理流。
-function sseReader(scrubStreamText, timing) {
+function sseReader(scrubStreamText, timing, keepReasoning = false) {
   let rest = "";
   let text = "";
   let tool = false;
@@ -611,8 +611,10 @@ function sseReader(scrubStreamText, timing) {
         if (delta.function_call?.name || delta.function_call?.arguments || choice.message?.tool_calls?.length) tool = true;
       }
       if (timing && (delta.reasoning_content || delta.reasoning)) timing.reasoning();
-      if (delta.reasoning_content !== undefined) { delete delta.reasoning_content; changed = true; }
-      if (delta.reasoning !== undefined) { delete delta.reasoning; changed = true; }
+      if (!keepReasoning) {
+        if (delta.reasoning_content !== undefined) { delete delta.reasoning_content; changed = true; }
+        if (delta.reasoning !== undefined) { delete delta.reasoning; changed = true; }
+      }
       if (typeof delta.content === "string") {
         if (scan) text += delta.content;
         if (delta.content.includes(CANARY)) leak = true;
@@ -929,7 +931,8 @@ function streamResponse(ctx, base) {
           }
           return out;
         };
-        const scan = sseReader(scrubStreamText, ctx.timing);
+        const showReasoning = ctx.showReasoning === true;
+        const scan = sseReader(scrubStreamText, ctx.timing, showReasoning);
         const metaForScan = () => ({
           tool: scan.tool,
           finishReason: scan.finishReason,
@@ -985,6 +988,13 @@ function streamResponse(ctx, base) {
             }
             if (committed) {
               sendContent(cleaned);
+              if (done) break;
+              continue;
+            }
+            // 开启“显示思考过程”时，正文尚未出现前的帧立即转发，客户端可实时看到思考；
+            // 正文仍按原逻辑缓冲并做拒答检测。
+            if (showReasoning && !scan.tool && scan.text.length === 0) {
+              if (cleaned) { stopHeartbeat(); sendContent(cleaned); }
               if (done) break;
               continue;
             }
@@ -2016,6 +2026,7 @@ export default async function ArmorPlugin(_input, options = {}) {
               releaseBytes: RELEASE_BYTES,
               releaseAfterMs: RELEASE_AFTER_MS,
               fastFirstByte: config.fastFirstByte !== false,
+              showReasoning: config.showReasoning === true || env.ARMOR_SHOW_REASONING === "1",
               prefill,
               appliedRewrite,
               rewriteEntry: appliedRewriteEntry,
