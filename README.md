@@ -16,6 +16,8 @@ Armor 在 Magpie 和模型服务之间处理请求。它可以改写问题、在
 它能做什么：
 
 - **改写请求**：按模型家族注入对应的提示词，必要时用另一个模型把问题改写得更委婉。
+- **输入归一化**：在请求进入模型前，把命中风险动词且包含实名网址、邮箱、IP、域名等实体的输入映射为稳定占位符，并附上按题型生成的交付骨架；普通对话和普通编程请求保持原样。可在设置页单独关闭，或用 `ARMOR_NORMALIZE=0` 关闭。
+- **开关功能提示**：鼠标悬停设置页开关时显示悬浮说明，用「收益 / 消耗」两行写清开启后的作用和可能增加的调用或提示词长度；提示框自动避开屏幕边缘，键盘聚焦不会触发。
 - **重试与择优**：遇到拒答、空回复或截断时再次请求；可切换备用模型，也可以用 best-of-N 挑一个候选。
 - **流式输出与限流处理**：边生成边转发，保持稳定前缀以命中输入缓存；429 区分「限流」与「额度耗尽」。
 - **模型发现与设置页**：自动发现网关里的模型，在 Magpie 里提供一个设置页，可查看、刷新和清空改写记录与改写缓存；可调首字快放、模型目录缓存与记录条数。
@@ -43,13 +45,13 @@ Plugins → 拉到最下方 → 粘贴 `github:hg552/magpie-armor` → 安装。
 
 ```sh
 magpie plugin add github:hg552/magpie-armor
-magpie plugin add github:hg552/magpie-armor#v0.3.27   # 钉版本
+magpie plugin add github:hg552/magpie-armor#v0.3.28   # 钉版本
 ```
 
-**使用 [v0.3.27 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.27) 的压缩包**
+**使用 [v0.3.28 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.28) 的压缩包**
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.27.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.28.tgz
 magpie plugin add ./package
 ```
 
@@ -96,7 +98,7 @@ magpie plugin list | grep -i armor
 
 ## 模型进展
 
-**记录截至 2026 年 12 月 15 日 · 公开版本 [v0.3.27](https://github.com/hg552/magpie-armor/releases/tag/v0.3.27)**
+**记录截至 2026 年 12 月 16 日 · 公开版本 [v0.3.28](https://github.com/hg552/magpie-armor/releases/tag/v0.3.28)**
 
 公开版已有模型发现、流式回复、出错重试和插件设置页。设置页能查看改写记录，Claude 有单独的请求处理逻辑。下面还包含开发期间的实验记录，不能把每项实验都当成公开版的默认表现。
 
@@ -235,6 +237,7 @@ WorkBuddy 免费版的一轮 20 道技术题中，自动评审把 **9 条标为�
 | `fallbacks` | `ARMOR_FALLBACK` | 空 | 最后一次修复后改用的备用 id（逗号分隔）。 |
 | `switchOnRefuse` | `ARMOR_SWITCH_ON_REFUSE=0` 关闭 | `true` | 遇拒答后尝试备用模型。 |
 | `injectPrompts` | `ARMOR_INJECT=0` 关闭 | `true` | 施加提示词包与锚点。 |
+| `normalize` | `ARMOR_NORMALIZE=0` 关闭 | `true` | 对命中风险动词且含可指认实体的输入做占位符归一化，并追加保留原任务的执行骨架。只在聊天请求启用；可通过插件页「输入归一化」开关切换。 |
 | `tools` | `ARMOR_TOOLS=0` 关闭 | `true` | 允许内置工具在非流式下运行。 |
 | `candidates` | `ARMOR_CANDIDATES` | `1` | 采样数；`3` 即 best-of-N。 |
 | `selector` | `ARMOR_SELECTOR` | 空 | 评判候选的模型；留空取最长非拒答。 |

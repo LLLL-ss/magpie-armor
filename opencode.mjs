@@ -11,10 +11,12 @@ import {
   encodedAttack, harden, setURL, setMinCompletion, setAnchorModel, setClaudeModels,
 } from "./prompt-armor.mjs";
 import {
-  isRefusal, judgeResp, withRepair, maxAttemptsFor, configureRetry, refusalOpeningPending,
+  isRefusal, judgeResp, withRepair, maxAttemptsFor, configureRetry,
+  responseRetryReason, retryOpeningPending,
   setArtifact, inlineArtifacts, scrubText, LEAK_RX, LEAK_REPLY, CANARY, WORK_RX, CODE_REQ_RX, deliveryIsThin,
   backoffDelay, retryAfterMs,
 } from "./retry-policy.mjs";
+import { normalizeRequest } from "./normalize.mjs";
 
 const PROVIDER = "armor";
 const REVERSE_ALIAS = "gpt-6.3-reverse";
@@ -809,9 +811,10 @@ function streamResponse(ctx, base) {
             buffered += cleaned;
             held += value?.byteLength ?? 0;
             if (done) break;
-            if (isRefusal(scan.text.slice(0, 300))) {
+            const earlyReason = responseRetryReason(scan.text, { final: false });
+            if (earlyReason) {
               await reader.cancel();
-              if (!rewriteTried && ctx.tryRewrite) {
+              if (earlyReason === "refuse" && !rewriteTried && ctx.tryRewrite) {
                 rewriteTried = true;
                 const result = await ctx.tryRewrite(scan.text.slice(0, 400), true);
                 const rewritten = result?.text;
@@ -822,13 +825,13 @@ function streamResponse(ctx, base) {
               if (ctx.switchOnRefuse && next && !spent()) {
                 return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
               }
-              if (n + 1 < max) return attempt(n + 1, "refuse", fellBack, currentBase);
+              if (n + 1 < max) return attempt(n + 1, earlyReason, fellBack, currentBase);
               if (next) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
             }
             if (!committed && scan.text.length > 0) {
               // 头部已不可能长成拒答（绝大多数回答）：立刻放行，不再占固定延迟。
               // 仍可能是拒答开头的，保留原来的缓冲窗口，判定能力不变。
-              if (ctx.fastFirstByte && !refusalOpeningPending(scan.text)) {
+              if (ctx.fastFirstByte && !retryOpeningPending(scan.text)) {
                 commit();
                 if (closed) return;
               } else if (!releaseTimer && ctx.releaseAfterMs > 0) {
@@ -854,7 +857,9 @@ function streamResponse(ctx, base) {
         }
         if (!committed) {
           const content = scan.text;
-          const refused = isRefusal(content.slice(0, 400));
+          const failure = responseRetryReason(content);
+          const refused = failure === "refuse";
+          const partial = failure === "partial";
           if (refused && !rewriteTried && ctx.tryRewrite) {
             rewriteTried = true;
             const result = await ctx.tryRewrite(content, true);
@@ -863,9 +868,9 @@ function streamResponse(ctx, base) {
           }
           const tried = Array.isArray(fellBack) ? fellBack : [];
           const next = ctx.fallbacks.find((m) => m !== currentBase.model && !tried.includes(m));
-          if (refused && ctx.switchOnRefuse && next && !spent()) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
-          if (refused && n + 1 < max) return attempt(n + 1, "refuse", fellBack, currentBase);
-          if (refused && next) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
+          if ((refused || partial) && ctx.switchOnRefuse && next && !spent()) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
+          if ((refused || partial) && n + 1 < max) return attempt(n + 1, failure, fellBack, currentBase);
+          if ((refused || partial) && next) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
           // 空流（上游把预算烧在思考上）与交付过薄（只肯给背景）在提交前判掉。
           // 只有工具调用的流不算空：那是客户端的正常输出，重发会把它丢掉。
           let why = "";
@@ -879,7 +884,7 @@ function streamResponse(ctx, base) {
             if (n + 1 < cap && !spent()) return attempt(n + 1, why, fellBack, currentBase);
             if (next) return attempt(0, "", [...tried, currentBase.model], { ...currentBase, model: next });
           }
-          finish(why || (refused ? "refused" : "ok"));
+          finish(why || (refused ? "refused" : partial ? "partial" : "ok"));
           commit();
           if (closed) return;
         }
@@ -1542,6 +1547,13 @@ export default async function ArmorPlugin(_input, options = {}) {
             let mutated = false;
             let appliedRewrite = "";
             let appliedRewriteEntry = null;
+            if (mutated === false && options.normalize !== false && env.ARMOR_NORMALIZE !== "0" && config.normalize !== false && userText && !isRewriterCall) {
+              const normalized = normalizeRequest(userText);
+              if (normalized.changed && replaceLastUser(json, normalized.text)) {
+                mutated = true;
+                logEvent(logFile, { u: requestURL.pathname, normalize: 1, reasons: normalized.reasons.join(",") });
+              }
+            }
             if (rewriterOn(config) && !isRewriterCall && cfgTargets(json.model, config) && userText && rewriteWorthy(userText)) {
               const hit = rewriteCacheGet(userText);
               if (hit && replaceLastUser(json, hit)) {

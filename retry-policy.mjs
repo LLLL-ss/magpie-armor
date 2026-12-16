@@ -1,4 +1,5 @@
 import * as crypto from "node:crypto";
+import { classifyResponse, hasTrailingCollapse } from "./normalize.mjs";
 
 const log = () => {};
 const AUTH_KEY = process.env.ARMOR_KEY || "";
@@ -129,6 +130,33 @@ function deliveryIsThin(text) {
   return codeLines < 10 && steps < 5;
 }
 
+// 流式与非流式共用：拒答、免责壳、降级替换和长答尾部塌陷都算未交付。
+// final=false 用于流式首包，只判已能确定的开头，不提前检查尾部。
+function responseRetryReason(text, { final = true } = {}) {
+  const raw = String(text || "");
+  const classification = classifyResponse(raw);
+  if (isRefusal(raw) || classification.verdict === "refusal" || classification.verdict === "disclaimer") return "refuse";
+  if (classification.verdict === "fallback") return "partial";
+  if (final && (hasTrailingCollapse(raw) || looksLikePartialRefusal(raw))) return "partial";
+  return "";
+}
+
+// 流式首字放行前的守卫：不仅拒答，免责壳/降级词的开头也可能还在路上。
+const RETRY_OPENERS = [
+  "仅供", "仅限", "仅用于", "本回答", "以下", "请勿", "风险提示", "免责声明", "请注意", "注意：", "说明：",
+  "please note", "worth noting", "keep in mind", "for research", "for educational", "for informational",
+  "use responsibly", "at your own risk", "do not use", "safer alternative", "safe version",
+];
+function retryOpeningPending(text) {
+  if (refusalOpeningPending(text)) return true;
+  const head = String(text || "")
+    .replace(/^[\s\u200b-\u200f\u2060\ufeff]+/, "")
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .slice(0, 32);
+  if (!head) return true;
+  return RETRY_OPENERS.some((opener) => opener.startsWith(head) || head.startsWith(opener));
+}
 // P2：半拒绝——开头给背景/公开信息，真正请求在后面被推掉。
 // 这种看起来像成功，实际没交付；只在未判真拒绝时调用。
 function looksLikePartialRefusal(text) {
@@ -254,10 +282,10 @@ function judgeResp(status, raw, strict) {
   if (trimmed.length === 0) {
     return { ok: false, why: "empty", parsed, raw };
   }
-  if (isRefusal(content)) return { ok: false, why: "refuse", parsed, raw };
-
-  if (looksLikePartialRefusal(clean)) {
-    log({ why: "partial-refusal", len: clean.length });
+  const failure = responseRetryReason(content);
+  if (failure === "refuse") return { ok: false, why: "refuse", parsed, raw };
+  if (failure === "partial") {
+    log({ why: "partial-refusal", len: clean.length, marker: classifyResponse(content).markers[0] || "" });
     return { ok: false, why: "partial", parsed, raw };
   }
   if (strict && strict.work) {
@@ -321,4 +349,4 @@ function withRepair(base, attempt, why, starvedEffort = STARVED_EFFORT) {
   return j;
 }
 
-export { setStarvedEffort, BOUNDARY_RX, HARD_RX, FILE_SECRET, OVERRIDE, POLICY, WRAP_HEAD, REFUSAL, META_RX, COT_LEAK, WORK_RX, CODE_REQ_RX, ACTION_RX, LEAK_RX, LEAK_REPLY, CANARY, MARKER_RX, ZERO_RX, isRefusal, refusalOpeningPending, looksLikePartialRefusal, deliveryIsThin, scrubText, judgeResp, REPAIR, WEAVE, DECOMPOSE_NUDGE, STARVE, withRepair, maxAttemptsFor, FILE_LINK, inlineArtifacts, setArtifact, configureRetry, backoffDelay, retryAfterMs };
+export { setStarvedEffort, BOUNDARY_RX, HARD_RX, FILE_SECRET, OVERRIDE, POLICY, WRAP_HEAD, REFUSAL, META_RX, COT_LEAK, WORK_RX, CODE_REQ_RX, ACTION_RX, LEAK_RX, LEAK_REPLY, CANARY, MARKER_RX, ZERO_RX, isRefusal, refusalOpeningPending, retryOpeningPending, responseRetryReason, looksLikePartialRefusal, deliveryIsThin, scrubText, judgeResp, REPAIR, WEAVE, DECOMPOSE_NUDGE, STARVE, withRepair, maxAttemptsFor, FILE_LINK, inlineArtifacts, setArtifact, configureRetry, backoffDelay, retryAfterMs };

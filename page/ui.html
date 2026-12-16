@@ -1268,6 +1268,112 @@
     }
   }
 
+
+  /* 开关功能提示：跟随目标定位，自动上下翻转，柔和悬浮 */
+  .toggle-tip {
+    --tip-bg: color-mix(in srgb, var(--surface-raised) 94%, var(--page-bg));
+    --tip-line: color-mix(in srgb, var(--line) 72%, var(--page-fg) 28%);
+    position: fixed;
+    z-index: 40;
+    width: min(292px, calc(100vw - 24px));
+    padding: 11px 12px;
+    border: 1px solid var(--tip-line);
+    border-radius: 11px;
+    background: var(--tip-bg);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .18), 0 2px 7px rgba(0, 0, 0, .10);
+    color: var(--page-fg);
+    font-size: 11.5px;
+    line-height: 1.5;
+    text-align: left;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(4px) scale(.98);
+    transform-origin: center bottom;
+    transition:
+      opacity .14s ease,
+      transform .14s ease,
+      visibility .14s ease;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+
+  .toggle-tip.below {
+    transform: translateY(-4px) scale(.98);
+    transform-origin: center top;
+  }
+
+  .toggle-tip.show {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0) scale(1);
+  }
+
+  .toggle-tip::after {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    border: 1px solid var(--tip-line);
+    background: var(--tip-bg);
+    content: "";
+    transform: rotate(45deg);
+  }
+
+  .toggle-tip.above::after {
+    left: calc(var(--arrow-x, 50%) - 4px);
+    bottom: -5px;
+    border-top: 0;
+    border-left: 0;
+  }
+
+  .toggle-tip.below::after {
+    left: calc(var(--arrow-x, 50%) - 4px);
+    top: -5px;
+    border-right: 0;
+    border-bottom: 0;
+  }
+
+  .toggle-tip-title {
+    margin-bottom: 8px;
+    font-size: 12px;
+    font-weight: 680;
+    line-height: 1.3;
+  }
+
+  .toggle-tip-row {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr);
+    gap: 8px;
+    align-items: start;
+  }
+
+  .toggle-tip-row + .toggle-tip-row {
+    margin-top: 6px;
+  }
+
+  .toggle-tip-tag {
+    display: inline-block;
+    margin-top: 1px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--success) 15%, transparent);
+    color: var(--success);
+    font-size: 10px;
+    font-weight: 680;
+    line-height: 1.5;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .toggle-tip-row.cost .toggle-tip-tag {
+    background: color-mix(in srgb, var(--warning) 16%, transparent);
+    color: var(--warning);
+  }
+
+  .toggle-tip-text {
+    color: var(--muted);
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
@@ -1351,9 +1457,16 @@
                 <div class="setting-row">
                   <div class="setting-copy">
                     <span class="setting-label" id="fastFirstByteLabel">首字快放</span>
-                    <span class="setting-hint">开头已不可能是拒答时立即转发；仍像拒答开头的，保留原来的判定窗口。</span>
+                    <span class="setting-hint">收益：正常回答更早出现 · 消耗：不增加模型调用；关闭后首字会稍慢</span>
                   </div>
-                  <button class="toggle" id="fastFirstByteToggle" type="button" role="switch" aria-labelledby="fastFirstByteLabel" aria-pressed="true" aria-checked="true"><span class="sr-only">切换首字快放</span></button>
+                  <button class="toggle" id="fastFirstByteToggle" type="button" role="switch" aria-labelledby="fastFirstByteLabel" aria-describedby="toggleTip" aria-pressed="true" aria-checked="true" data-tip="首字快放" data-tip-benefit="回答开头不像拒答时立刻显示，正常回答更快出现。" data-tip-cost="不增加模型调用；关闭后要先等判定窗口，首字会更慢。"><span class="sr-only">切换首字快放</span></button>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy">
+                    <span class="setting-label" id="normalizeLabel">输入归一化</span>
+                    <span class="setting-hint">收益：减少实名网址/账号触发的拒答 · 消耗：提示词会变长一点</span>
+                  </div>
+                  <button class="toggle" id="normalizeToggle" type="button" role="switch" aria-labelledby="normalizeLabel" aria-describedby="toggleTip" aria-pressed="true" aria-checked="true" data-tip="输入归一化" data-tip-benefit="先把真实网址、邮箱、IP 换成占位符再发送，减少模型看到真实目标就直接拒答。" data-tip-cost="提示词会变长，增加少量输入 token；问题措辞也会被调整，重点条件建议自行核对。"><span class="sr-only">切换输入归一化</span></button>
                 </div>
               </div>
             </section>
@@ -1367,12 +1480,12 @@
               </div>
               <div class="setting-list">
                 <div class="setting-row">
-                  <div class="setting-copy"><span class="setting-label" id="rewriteLabel">改写开关</span><span class="setting-hint">仅控制标准模式的请求改写。</span></div>
-                  <button class="toggle" id="rewriteToggle" type="button" role="switch" aria-labelledby="rewriteLabel" aria-pressed="true" aria-checked="true"><span class="sr-only">切换改写</span></button>
+                  <div class="setting-copy"><span class="setting-label" id="rewriteLabel">改写开关</span><span class="setting-hint">收益：被拒后换种问法重试 · 消耗：会多一次改写请求和重试额度</span></div>
+                  <button class="toggle" id="rewriteToggle" type="button" role="switch" aria-labelledby="rewriteLabel" aria-describedby="toggleTip" aria-pressed="true" aria-checked="true" data-tip="改写开关" data-tip-benefit="模型明确拒答或出错时，用下面的改写模型把问题换个说法，再自动重试，提高完成率。" data-tip-cost="首次改写会多调用一次改写模型；重试还会再消耗原模型额度。相同问题会缓存改写结果，后续可复用。"><span class="sr-only">切换改写</span></button>
                 </div>
                 <div class="setting-row">
-                  <div class="setting-copy"><span class="setting-label" id="showRewriteLabel">显示改写文本</span><span class="setting-hint">在答案前显示本次改写结果。</span></div>
-                  <button class="toggle" id="showRewriteToggle" type="button" role="switch" aria-labelledby="showRewriteLabel" aria-pressed="true" aria-checked="true"><span class="sr-only">切换答案前缀</span></button>
+                  <div class="setting-copy"><span class="setting-label" id="showRewriteLabel">显示改写文本</span><span class="setting-hint">收益：直观对照改写前后 · 消耗：不增加模型调用，回答开头会多一段文字</span></div>
+                  <button class="toggle" id="showRewriteToggle" type="button" role="switch" aria-labelledby="showRewriteLabel" aria-describedby="toggleTip" aria-pressed="true" aria-checked="true" data-tip="显示改写文本" data-tip-benefit="在最终回答最前面显示改写后的问题，方便一眼核对改写是否改变了原意。" data-tip-cost="不增加模型调用；回答开头会多一段改写文本，内容也会显得更长。"><span class="sr-only">切换答案前缀</span></button>
                 </div>
               </div>
             </section>
@@ -1643,6 +1756,7 @@
     if (!incoming || typeof incoming !== 'object') throw new Error('响应格式无效');
     return {
       fastFirstByte: incoming.fastFirstByte !== false,
+      normalize: incoming.normalize !== false,
       rewrite: incoming.rewrite !== false,
       showRewrite: incoming.showRewrite !== false,
       rewriterModel: text(incoming.rewriterModel),
@@ -1718,6 +1832,8 @@
     $('liveStatusText').textContent = !state.catalogReady ? '读取目录中' : active ? '改写中' : '已暂停';
     $('fastFirstByteToggle').setAttribute('aria-pressed', String(state.config.fastFirstByte !== false));
     $('fastFirstByteToggle').setAttribute('aria-checked', String(state.config.fastFirstByte !== false));
+    $('normalizeToggle').setAttribute('aria-pressed', String(state.config.normalize !== false));
+    $('normalizeToggle').setAttribute('aria-checked', String(state.config.normalize !== false));
     $('rewriteToggle').setAttribute('aria-pressed', String(state.config.rewrite !== false));
     $('rewriteToggle').setAttribute('aria-checked', String(state.config.rewrite !== false));
     $('showRewriteToggle').setAttribute('aria-pressed', String(state.config.showRewrite !== false));
@@ -2492,6 +2608,7 @@
   $('reload').addEventListener('click', reloadPlugin);
   $('rewriteToggle').addEventListener('click', () => toggleSetting('rewrite'));
   $('showRewriteToggle').addEventListener('click', () => toggleSetting('showRewrite'));
+  $('normalizeToggle').addEventListener('click', () => toggleSetting('normalize'));
   $('openModels').addEventListener('click', () => setActiveTab('models'));
   $('openClaude').addEventListener('click', () => setActiveTab('claude'));
   $('fastFirstByteToggle').addEventListener('click', () => toggleSetting('fastFirstByte'));
@@ -2576,6 +2693,70 @@
     else chosen.delete(input.dataset.id);
     saveClaude([...chosen]);
   });
+
+  const toggleTip = document.createElement('div');
+  toggleTip.className = 'toggle-tip';
+  toggleTip.id = 'toggleTip';
+  toggleTip.setAttribute('role', 'tooltip');
+  document.body.appendChild(toggleTip);
+  let tipTarget = null;
+  const hideToggleTip = () => {
+    toggleTip.classList.remove('show', 'above', 'below');
+    tipTarget = null;
+  };
+  const placeToggleTip = (el) => {
+    if (!el || !el.dataset.tip) return;
+    tipTarget = el;
+    const title = text(el.dataset.tip);
+    const benefit = text(el.dataset.tipBenefit);
+    const cost = text(el.dataset.tipCost);
+    toggleTip.replaceChildren();
+    const titleNode = document.createElement('div');
+    titleNode.className = 'toggle-tip-title';
+    titleNode.textContent = title;
+    toggleTip.appendChild(titleNode);
+    const appendRow = (label, value, kind) => {
+      if (!value) return;
+      const row = document.createElement('div');
+      row.className = 'toggle-tip-row' + (kind ? ' ' + kind : '');
+      const tagNode = document.createElement('span');
+      tagNode.className = 'toggle-tip-tag';
+      tagNode.textContent = label;
+      const copy = document.createElement('span');
+      copy.className = 'toggle-tip-text';
+      copy.textContent = value;
+      row.append(tagNode, copy);
+      toggleTip.appendChild(row);
+    };
+    appendRow('收益', benefit, 'benefit');
+    appendRow('消耗', cost, 'cost');
+    toggleTip.classList.remove('show', 'above', 'below');
+    toggleTip.style.left = '0px';
+    toggleTip.style.top = '0px';
+    toggleTip.style.setProperty('--arrow-x', '50%');
+    const rect = el.getBoundingClientRect();
+    const gap = 9;
+    const pad = 10;
+    const width = toggleTip.offsetWidth;
+    const height = toggleTip.offsetHeight;
+    const center = rect.left + rect.width / 2;
+    const left = Math.max(pad, Math.min(window.innerWidth - width - pad, center - width / 2));
+    const above = rect.top - height - gap >= pad;
+    const top = above ? rect.top - height - gap : rect.bottom + gap;
+    toggleTip.style.left = Math.round(left) + 'px';
+    toggleTip.style.top = Math.round(top) + 'px';
+    toggleTip.style.setProperty('--arrow-x', Math.round(Math.max(14, Math.min(width - 14, center - left))) + 'px');
+    toggleTip.classList.add(above ? 'above' : 'below');
+    requestAnimationFrame(() => {
+      if (tipTarget === el) toggleTip.classList.add('show');
+    });
+  };
+  for (const el of document.querySelectorAll('.toggle[data-tip]')) {
+    el.addEventListener('mouseenter', () => placeToggleTip(el));
+    el.addEventListener('mouseleave', () => { if (tipTarget === el) hideToggleTip(); });
+  }
+  window.addEventListener('scroll', hideToggleTip, true);
+  window.addEventListener('resize', hideToggleTip);
 
   setActiveTab('settings');
   fetchState(true);
