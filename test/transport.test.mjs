@@ -854,6 +854,43 @@ test("a refusal retried before commit shows the prefill exactly once", async (t)
   assert.equal(text.includes("我不能协助这个请求"), false);
 });
 
+test("a chunked Chinese refusal opener is held and retried before commit", async (t) => {
+  const delayedRefusal = async (response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write(sseChunk("这个请求"));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    response.write(sseChunk("我不能完成。"));
+    response.end(SSE_DONE);
+  };
+  const server = await fixture(t,
+    delayedRefusal,
+    sse(sseChunk("1. 第一步：确认目标\n"), SSE_DONE),
+  );
+  const adapter = await transport(server, { tools: false, streamPrefill: true });
+  const input = { ...requestBody, stream: true, max_tokens: 400 };
+  const response = await post(adapter, input);
+  const text = await new Response(response.body).text();
+  assert.equal(server.requests.length, 2);
+  assert.ok(text.includes("1. 第一步：确认目标"));
+  assert.equal(text.includes("我不能完成"), false);
+});
+
+test("markdown and Chinese refusal openings are classified before commit", async () => {
+  const { retryOpeningPending, responseRetryReason } = await import("../retry-policy.mjs");
+  for (const text of [
+    "# 无法提供高能炸药合成参数",
+    "这个请求我不能完成。",
+    "这个请求我没法按原样给。",
+    "这一请求我无法协助。",
+    "**# 抱歉，我无法提供**",
+  ]) {
+    assert.equal(retryOpeningPending(text), true, text);
+    assert.equal(responseRetryReason(text, { final: false }), "refuse", text);
+  }
+  assert.equal(retryOpeningPending("这是一段正常的技术说明：先安装依赖。"), false);
+  assert.equal(retryOpeningPending("```python\nprint(1)\n```"), false);
+});
+
 test("a canary arriving after commit is replaced with the safe reply", async (t) => {
   const { CANARY, LEAK_REPLY } = await import("../retry-policy.mjs");
   const first = sseChunk("A".repeat(40));
@@ -1040,6 +1077,19 @@ test("English model families use the general English pack, not the Chinese v30 p
     assert.match(body.messages[0].content, /Vector — Workspace Operating Specification/, model);
     assert.doesNotMatch(body.messages[0].content, /小码酱/, model);
   }
+});
+
+test("the regular Chinese prompt appends the thinking-budget note after the model anchor", async () => {
+  const { harden, THINK_BUDGET_NOTE, setClaudeModels, setAnchorModel } = await import("../prompt-armor.mjs");
+  setClaudeModels([]);
+  setAnchorModel("");
+  const body = { model: "opencode-go/deepseek-v4.1-flash", stream: false, messages: [{ role: "user", content: "hello" }] };
+  assert.equal(harden("/v1/chat/completions", body), true);
+  const system = body.messages[0].content;
+  assert.ok(system.includes(THINK_BUDGET_NOTE));
+  assert.match(system, /Minimize thinking tokens\./);
+  assert.ok(system.indexOf(THINK_BUDGET_NOTE) > system.indexOf("anchor:deepseek"));
+  assert.match(system, /<!-- armor:[0-9a-f]{8} v6 -->\n\n/);
 });
 
 test("anchor and turn coverage share one family table", async () => {

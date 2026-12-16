@@ -31,7 +31,7 @@ const sendJson = (response, status, payload) => {
   response.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(body) }).end(body);
 };
 
-async function upstream(t, onRewrite) {
+async function upstream(t, onRewrite, alwaysRefuse = false) {
   const calls = [];
   const server = createServer(async (request, response) => {
     try {
@@ -46,7 +46,7 @@ async function upstream(t, onRewrite) {
         return;
       }
       const normalCalls = calls.filter((call) => !call.rewriter).length;
-      if (normalCalls === 1) {
+      if (alwaysRefuse || normalCalls === 1) {
         sendJson(response, 200, { choices: [{ message: { role: "assistant", content: REFUSAL_TEXT }, finish_reason: "stop" }] });
         return;
       }
@@ -108,7 +108,7 @@ async function logView() {
 }
 
 test("a failed rewriter call leaves a visible failure record instead of an empty log", async (t) => {
-  const server = await upstream(t, (response) => sendJson(response, 500, { error: { message: "rewriter down" } }));
+  const server = await upstream(t, (response) => sendJson(response, 500, { error: { message: "rewriter down" } }), true);
   const adapter = await makeAdapter(server);
   await waitForPageToken(defaultHome);
   const result = await chat(adapter);

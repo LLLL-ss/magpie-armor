@@ -445,7 +445,8 @@
     line-height: 1.35;
   }
 
-  .setting-row select {
+  .setting-row select,
+  .perf-actions select {
     flex: none;
     width: 100px;
     padding: 6px 8px;
@@ -457,7 +458,9 @@
     cursor: pointer;
   }
 
-  .setting-row select:focus-visible { outline: 2px solid var(--accent); }
+  .setting-row select:focus-visible,
+  .perf-actions select:focus-visible,
+  .config-io:focus-visible { outline: 2px solid var(--accent); }
   .setting-row .toggle + .setting-hint { margin-top: 0; }
   .setting-row select:disabled, .toggle:disabled { opacity: .5; cursor: default; }
 
@@ -1108,6 +1111,7 @@
   }
 
   /* Lab 工作台 */
+  .num-input,
   .lab-num {
     width: 100px;
     padding: 6px 8px;
@@ -1206,6 +1210,69 @@
   .lab-detail summary:hover { color: var(--page-fg); }
   .lab-asr { font-size: 13px; font-weight: 560; }
 
+  .num-input { flex: none; width: 120px; }
+
+  .privacy-tools {
+    margin-top: 11px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+  }
+
+  .privacy-tools .section-note { margin: 0 0 7px; overflow-wrap: anywhere; }
+  .privacy-tools .toolbar-actions { flex-wrap: wrap; gap: 6px; }
+
+  .config-io {
+    width: 100%;
+    min-height: 110px;
+    margin-top: 8px;
+    padding: 8px;
+    resize: vertical;
+    border: 1px solid var(--line-strong);
+    border-radius: 7px;
+    background: var(--surface-raised);
+    color: var(--page-fg);
+    font: 11px/1.45 var(--mono);
+  }
+
+  .health-list { margin-top: 9px; }
+  .health-list:empty { display: none; }
+
+  .health-item {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 8px;
+    padding: 8px 0;
+    border-top: 1px solid var(--line);
+    overflow-wrap: anywhere;
+  }
+
+  .health-tag {
+    padding: 2px 5px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: var(--muted);
+    font-size: 10px;
+    white-space: nowrap;
+  }
+
+  .health-suggestions,
+  .perf-alerts { margin: 6px 0 0; padding-left: 18px; color: var(--muted); overflow-wrap: anywhere; }
+  .health-suggestions { font-size: 11px; }
+  .health-tag[data-status="ok"] { color: var(--success); }
+  .health-tag[data-status="warn"], .perf-alerts [data-level="warn"] { color: var(--warning); }
+  .health-tag[data-status="error"], .perf-alerts [data-level="error"], .perf-status.error { color: var(--danger); }
+
+  .perf-stack { grid-template-columns: minmax(0, 1fr); }
+  .perf-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .perf-actions select { width: auto; }
+  .perf-status { margin-top: 0; }
+  .perf-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 0; }
+  .perf-stats .stat { flex-direction: column; align-items: stretch; gap: 5px; }
+  .perf-stats .stat-value { overflow-wrap: anywhere; }
+  .perf-table { margin-top: 6px; }
+  #perfRecent .perf-table :is(th, td):nth-child(-n + 3) { text-align: left; }
+
 
   @media (max-width: 819px) {
     .settings-grid {
@@ -1265,6 +1332,10 @@
     .log-text.rewritten::before {
       color: var(--accent);
       content: "→ ";
+    }
+
+    .perf-stats {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
@@ -1444,6 +1515,7 @@
       <button class="tab" id="tab-models" data-tab="models" role="tab" aria-controls="panel-models" aria-selected="false" type="button">生效模型 <span class="tab-count" id="modelBadge">0</span></button>
       <button class="tab" id="tab-claude" data-tab="claude" role="tab" aria-controls="panel-claude" aria-selected="false" type="button">Claude 链路 <span class="tab-count" id="claudeBadge">自动</span></button>
       <button class="tab" id="tab-log" data-tab="log" role="tab" aria-controls="panel-log" aria-selected="false" type="button">改写记录 <span class="tab-count" id="logBadge" hidden></span></button>
+      <button class="tab" id="tab-perf" data-tab="perf" role="tab" aria-controls="panel-perf" aria-selected="false" type="button">性能</button>
       <button class="tab" id="tab-lab" data-tab="lab" role="tab" aria-controls="panel-lab" aria-selected="false" type="button">Lab 工作台</button>
     </nav>
 
@@ -1529,6 +1601,51 @@
               </div>
               <div class="surface-action"><span id="catalogStatus" role="status">正在加载模型目录…</span><button class="text-button" id="catalogRefresh" type="button" disabled>刷新目录</button></div>
             </section>
+
+            <section class="surface surface-pad">
+              <h2>隐私与预算</h2>
+              <div class="setting-list">
+                <div class="setting-row">
+                  <div class="setting-copy"><span class="setting-label" id="incognitoLabel">无痕模式</span><span class="setting-hint">回答照常生成。改写正文和缓存不写入磁盘，无痕期间的改写无法回看。</span></div>
+                  <button class="toggle" id="incognitoToggle" type="button" role="switch" aria-labelledby="incognitoLabel" aria-describedby="toggleTip" aria-pressed="false" aria-checked="false" data-tip="无痕模式" data-tip-benefit="改写正文和缓存不写入磁盘，回答照常生成。" data-tip-cost="无痕期间的改写无法在改写记录里回看。"><span class="sr-only">切换无痕模式</span></button>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><span class="setting-label" id="budgetEnforceLabel">强制预算</span><span class="setting-hint">开启后，达到每日 Token 上限时暂停模型请求。关闭时只统计和告警。</span></div>
+                  <button class="toggle" id="budgetEnforceToggle" type="button" role="switch" aria-labelledby="budgetEnforceLabel" aria-describedby="toggleTip" aria-pressed="false" aria-checked="false" data-tip="强制预算" data-tip-benefit="达到每日 Token 上限时暂停新的模型请求。" data-tip-cost="开启后，超出预算的请求会被拦截。关闭时只统计和告警。"><span class="sr-only">切换强制预算</span></button>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><span class="setting-label" id="dedupeConcurrentLabel">并发重复请求合并</span><span class="setting-hint">相同非流式请求同时到达时只调用一次上游并共享结果；流式请求不合并。</span></div>
+                  <button class="toggle" id="dedupeConcurrentToggle" type="button" role="switch" aria-labelledby="dedupeConcurrentLabel" aria-describedby="toggleTip" aria-pressed="false" aria-checked="false" data-tip="并发重复请求合并" data-tip-benefit="多个窗口同时发出相同非流式请求时只调用一次上游，避免重复扣费。" data-tip-cost="这些请求会拿到同一份结果；流式请求不受影响。"><span class="sr-only">切换并发重复请求合并</span></button>
+                </div>
+                <label class="setting-row" for="dailyTokenLimit">
+                  <span class="setting-copy"><span class="setting-label">每日 Token 上限</span><span class="setting-hint">0 = 不限制</span></span>
+                  <input class="num-input" id="dailyTokenLimit" type="number" min="0" step="10000" value="0">
+                </label>
+                <label class="setting-row" for="logRetentionDays">
+                  <span class="setting-copy"><span class="setting-label">数据保留天数</span></span>
+                  <select id="logRetentionDays">
+                    <option value="0">永久保留</option><option value="1">1 天</option>
+                    <option value="7">7 天</option><option value="30">30 天</option>
+                  </select>
+                </label>
+              </div>
+              <div class="privacy-tools">
+                <p class="section-note" id="dataUsage" role="status">正在读取…</p>
+                <div class="toolbar-actions">
+                  <button class="quiet-button" id="dataRefresh" type="button">刷新占用</button>
+                  <button class="quiet-button" id="dataPrune" type="button">清理过期数据</button>
+                  <button class="quiet-button" id="metricsClear" type="button">清空性能数据</button>
+                </div>
+              </div>
+              <div class="privacy-tools">
+                <div class="toolbar-actions">
+                  <button class="quiet-button" id="configExport" type="button">导出配置</button>
+                  <button class="quiet-button" id="configImportApply" type="button" aria-controls="configIoText" aria-expanded="false">应用导入</button>
+                  <button class="quiet-button" id="configImportHide" type="button" hidden>隐藏</button>
+                </div>
+                <textarea class="config-io" id="configIoText" hidden aria-label="配置 JSON" placeholder="粘贴导出的 JSON 或配置对象" spellcheck="false"></textarea>
+              </div>
+            </section>
           </div>
 
           <div class="stack">
@@ -1550,6 +1667,13 @@
                 <div class="route-summary-row"><span class="route-label">手动指定</span><span class="route-value" id="manualClaudeSummary">0 个</span></div>
               </div>
               <div class="surface-action"><span>用于 v31 提示词链路。</span><button class="text-button" id="openClaude" type="button">查看链路</button></div>
+            </section>
+
+            <section class="surface surface-pad">
+              <h2>健康检查</h2>
+              <p class="section-note" id="healthSummary" role="status">尚未检查。</p>
+              <div class="health-list" id="healthList"></div>
+              <div class="surface-action"><span>仅检查本机配置、服务与存储，不调用付费模型。</span><button class="text-button" id="healthRun" type="button">运行健康检查</button></div>
             </section>
           </div>
         </div>
@@ -1605,6 +1729,35 @@
           <div class="log-header"><span class="log-title">缓存改写</span><div class="log-tools"><span id="cacheListCount">0 条</span></div></div>
           <div class="log-list" id="cacheList"></div>
         </section>
+      </section>
+
+      <section class="panel" id="panel-perf" data-panel="perf" role="tabpanel" aria-labelledby="tab-perf" hidden>
+        <div class="panel-header">
+          <div><h2>性能</h2><p>仅统计本机最近记录，不包含请求正文。</p></div>
+          <div class="panel-header-side perf-actions">
+            <select id="perfWindow" aria-label="统计时间范围">
+              <option value="1h">最近 1 小时</option><option value="24h" selected>最近 24 小时</option>
+              <option value="7d">最近 7 天</option><option value="all">全部</option>
+            </select>
+            <button class="quiet-button" id="perfRefresh" type="button">刷新</button>
+          </div>
+        </div>
+        <div class="stack perf-stack">
+          <p class="section-note perf-status" id="perfStatus" role="status" hidden></p>
+          <div class="stat-grid perf-stats" id="perfStats"></div>
+          <section class="surface surface-pad" id="perfAlertsSurface" hidden>
+            <h2>告警</h2>
+            <ul class="perf-alerts" id="perfAlerts"></ul>
+          </section>
+          <section class="surface surface-pad">
+            <h2>按模型统计</h2>
+            <div class="lab-table-wrap" id="perfModels"></div>
+          </section>
+          <section class="surface surface-pad">
+            <h2>最近请求</h2>
+            <div class="lab-table-wrap" id="perfRecent"></div>
+          </section>
+        </div>
       </section>
 
       <section class="panel" id="panel-lab" data-panel="lab" role="tabpanel" aria-labelledby="tab-lab" hidden>
@@ -1683,6 +1836,8 @@
 
   const state = {
     config: {},
+    configRevision: '',
+    configSyncBusy: false,
     models: [],
     targets: [],
     cache: 0,
@@ -1696,17 +1851,28 @@
     catalogReady: false,
     catalogRequest: 0,
     logBusy: false,
+    logLimitChanged: false,
     savedConfig: {},
     statusTimer: null,
     saveQueue: Promise.resolve(),
     pendingPatch: {},
     saveTimer: null,
+    saveBusy: false,
     toastTimer: null,
     reloadTimer: null,
     retryTimer: null,
     retryAttempt: 0,
     clearArmed: false,
     clearTimer: null,
+    perf: { window: '24h', loading: false, data: null, error: '', request: 0 },
+    health: null,
+    healthBusy: false,
+    healthError: '',
+    healthRequest: 0,
+    data: null,
+    dataBusy: false,
+    dataError: '',
+    dataRequest: 0,
     lab: {
       loaded: false,
       loading: false,
@@ -1763,7 +1929,12 @@
       targets: uniqueStrings(incoming.targets, ['*']),
       claudeModels: uniqueStrings(incoming.claudeModels, []),
       pageCatalogTtl: incoming.pageCatalogTtl ?? 15,
-      pageLogLimit: incoming.pageLogLimit ?? 20
+      pageLogLimit: incoming.pageLogLimit ?? 20,
+      incognito: incoming.incognito === true,
+      dedupeConcurrent: incoming.dedupeConcurrent === true,
+      logRetentionDays: [0, 1, 7, 30].includes(incoming.logRetentionDays) ? incoming.logRetentionDays : 0,
+      dailyTokenLimit: Number.isFinite(incoming.dailyTokenLimit) && incoming.dailyTokenLimit >= 0 ? incoming.dailyTokenLimit : 0,
+      budgetEnforce: incoming.budgetEnforce === true
     };
   }
   function mergeConfig(base, patch) {
@@ -1773,8 +1944,11 @@
     return next;
   }
   function applyConfig(payload) {
+    const previousLogLimit = state.config.pageLogLimit;
     state.savedConfig = normaliseConfig(payload);
     state.config = mergeConfig(state.savedConfig, state.pendingPatch);
+    state.configRevision = text(payload.revision || state.configRevision);
+    if (state.loaded && previousLogLimit !== state.config.pageLogLimit) invalidateLog();
     state.loaded = true;
     render();
   }
@@ -1785,6 +1959,22 @@
     return node;
   }
   function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  async function requestJson(path, body) {
+    const options = { cache: 'no-store' };
+    if (body === undefined) {
+      options.headers = authHeaders();
+    } else {
+      options.method = 'POST';
+      options.headers = authHeaders({ 'content-type': 'application/json' });
+      options.body = JSON.stringify(body);
+    }
+    const response = await fetch(path, options);
+    if (!response.ok) {
+      const failure = await response.json().catch(() => null);
+      throw new Error(text(failure?.error) || 'HTTP ' + response.status);
+    }
+    return response.json();
+  }
   function setSaveStatus(value, error) {
     for (const id of ['saveStatus', 'targetSaveStatus']) {
       const node = $(id);
@@ -1838,6 +2028,12 @@
     $('rewriteToggle').setAttribute('aria-checked', String(state.config.rewrite !== false));
     $('showRewriteToggle').setAttribute('aria-pressed', String(state.config.showRewrite !== false));
     $('showRewriteToggle').setAttribute('aria-checked', String(state.config.showRewrite !== false));
+    $('incognitoToggle').setAttribute('aria-pressed', String(state.config.incognito));
+    $('incognitoToggle').setAttribute('aria-checked', String(state.config.incognito));
+    $('budgetEnforceToggle').setAttribute('aria-pressed', String(state.config.budgetEnforce));
+    $('budgetEnforceToggle').setAttribute('aria-checked', String(state.config.budgetEnforce));
+    $('dedupeConcurrentToggle').setAttribute('aria-pressed', String(state.config.dedupeConcurrent));
+    $('dedupeConcurrentToggle').setAttribute('aria-checked', String(state.config.dedupeConcurrent));
     $('claudeBadge').textContent = String(manualClaudeIds().length || '自动');
     $('modelBadge').textContent = state.catalogReady ? String(selectedCount()) : '…';
     for (const id of ['modelTrigger', 'openModels', 'openClaude', 'tab-models', 'tab-claude']) {
@@ -2010,6 +2206,178 @@
       cacheList.appendChild(create('div', 'empty-state', '还没有缓存改写。改写成功后会自动缓存，命中缓存的请求不再调用改写器。'));
     } else {
       state.cached.forEach((entry) => appendLogRow(cacheList, entry, true));
+    }
+  }
+
+  function invalidateLog() {
+    $('logBadge').hidden = true;
+    state.logLimitChanged = true;
+    if (state.activeTab === 'log') loadLog();
+  }
+
+  const perfStatusLabels = {
+    ok: '完成', refused: '拒答', empty: '空回复', truncated: '截断',
+    cancelled: '已取消', timeout: '超时', failed: '失败', other: '其他'
+  };
+  const healthStatusLabels = { ok: '正常', warn: '注意', error: '异常', info: '信息' };
+  const dataFileLabels = {
+    rewrites_log: '改写记录', rewrites_cache: '改写缓存', timings: '性能数据',
+    lab_runs: 'Lab 运行', config: '配置文件', log: '改写记录', cache: '改写缓存'
+  };
+  const byteUnits = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+
+  function formatCount(value) {
+    return Number.isFinite(value) ? value.toLocaleString('zh-CN') : '—';
+  }
+
+  function formatDuration(value) {
+    if (!Number.isFinite(value)) return '—';
+    return value < 1000 ? Math.round(value) + ' ms' : (value / 1000).toFixed(2) + ' s';
+  }
+
+  function formatRatio(value) {
+    return Number.isFinite(value) ? (value * 100).toFixed(1) + '%' : '—';
+  }
+
+  function formatTokens({ promptTokens, cachedTokens, completionTokens }) {
+    return [formatCount(promptTokens), formatCount(cachedTokens), formatCount(completionTokens)].join(' / ');
+  }
+
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes)) return '—';
+    let size = bytes;
+    let unit = 0;
+    while (size >= 1024 && unit < byteUnits.length - 1) {
+      size /= 1024;
+      unit += 1;
+    }
+    return (unit ? size.toFixed(1) : formatCount(size)) + ' ' + byteUnits[unit];
+  }
+
+  function renderPerfTable(container, headings, entries, cells, emptyMessage) {
+    clear(container);
+    if (!entries.length) {
+      container.appendChild(create('div', 'empty-state', emptyMessage));
+      return;
+    }
+    const table = create('table', 'lab-table perf-table');
+    const head = create('thead');
+    const headRow = create('tr');
+    for (const heading of headings) {
+      const cell = create('th', '', heading);
+      cell.scope = 'col';
+      headRow.appendChild(cell);
+    }
+    head.appendChild(headRow);
+    table.appendChild(head);
+    const body = create('tbody');
+    for (const entry of entries) {
+      const row = create('tr');
+      for (const value of cells(entry)) row.appendChild(create('td', '', value));
+      body.appendChild(row);
+    }
+    table.appendChild(body);
+    container.appendChild(table);
+  }
+
+  function renderPerf() {
+    const { window: range, loading, data, error } = state.perf;
+    $('perfWindow').value = range;
+    $('perfRefresh').disabled = loading;
+    const status = $('perfStatus');
+    status.textContent = error || (loading ? '正在读取性能数据…' : '');
+    status.hidden = !status.textContent;
+    status.classList.toggle('error', !!error);
+
+    const stats = $('perfStats');
+    const summary = data?.summary;
+    clear(stats);
+    for (const [label, value] of [
+      ['请求数', formatCount(summary?.requests)],
+      ['首字 P50', formatDuration(summary?.ttftMs?.p50)],
+      ['首字 P95', formatDuration(summary?.ttftMs?.p95)],
+      ['缓存命中率', formatRatio(summary?.cacheHitRate)],
+      ['额外调用', formatCount(summary?.extraCalls)],
+      ['今日 Token', formatCount(data?.budget?.usedToday)]
+    ]) {
+      const card = create('div', 'stat');
+      card.append(create('span', 'stat-value', value), create('span', 'stat-label', label));
+      stats.appendChild(card);
+    }
+
+    const alerts = data?.alerts ?? [];
+    $('perfAlertsSurface').hidden = !alerts.length;
+    const alertList = $('perfAlerts');
+    clear(alertList);
+    for (const alert of alerts) {
+      const item = create('li', '', alert.message);
+      item.dataset.level = alert.level;
+      alertList.appendChild(item);
+    }
+
+    renderPerfTable($('perfModels'), ['模型', '请求', '空回复', '截断', '首字 P50 / P95', '缓存命中', '重试', '输入 / 缓存 / 输出 Token'],
+      data?.models ?? [], (model) => [
+        text(model.model) || '—', formatCount(model.requests), formatCount(model.empty), formatCount(model.truncated),
+        formatDuration(model.ttftMs?.p50) + ' / ' + formatDuration(model.ttftMs?.p95), formatRatio(model.cacheHitRate),
+        formatCount(model.retries), formatTokens(model)
+      ], '该时间范围内暂无模型统计。');
+
+    renderPerfTable($('perfRecent'), ['时间', '模型', '状态', '首字', '总耗时', '调用', '缓存', '输入 / 缓存 / 输出 Token'],
+      data?.recent ?? [], (request) => [
+        formatTime(request.at), text(request.model) || '—',
+        Object.hasOwn(perfStatusLabels, request.status) ? perfStatusLabels[request.status] : perfStatusLabels.other,
+        formatDuration(request.ttftMs), formatDuration(request.totalMs), formatCount(request.attempts),
+        formatRatio(request.cacheRatio), formatTokens(request)
+      ], '该时间范围内暂无请求记录。');
+  }
+
+  function renderDailyTokenLimit() {
+    const input = $('dailyTokenLimit');
+    if (document.activeElement !== input) input.value = String(state.config.dailyTokenLimit);
+  }
+
+  function renderDataUsage() {
+    const usage = $('dataUsage');
+    $('dataRefresh').disabled = state.dataBusy;
+    if (state.dataBusy || !state.data) {
+      usage.textContent = state.dataBusy ? '正在读取…' : (state.dataError || '正在读取…');
+      return;
+    }
+    const { totalBytes, files } = state.data;
+    const parts = ['总占用 ' + formatBytes(totalBytes)];
+    for (const { id, bytes, entries } of files) {
+      const label = Object.hasOwn(dataFileLabels, id) ? dataFileLabels[id] : text(id);
+      const count = Number.isFinite(entries) ? '（' + formatCount(entries) + ' 条）' : '';
+      parts.push(label + ' ' + formatBytes(bytes) + count);
+    }
+    usage.textContent = parts.join(' · ');
+  }
+
+  function renderHealth() {
+    const health = state.health;
+    const summary = health?.summary;
+    $('healthRun').disabled = state.healthBusy;
+    $('healthSummary').textContent = state.healthBusy ? '正在检查…' : state.healthError || (summary
+      ? summary.ok + ' 项正常 · ' + summary.warn + ' 项注意 · ' + summary.error + ' 项异常'
+      : '尚未检查。');
+
+    const list = $('healthList');
+    clear(list);
+    if (!health) return;
+    for (const check of health.checks) {
+      const item = create('div', 'health-item');
+      const status = Object.hasOwn(healthStatusLabels, check.status) ? check.status : 'info';
+      const tag = create('span', 'health-tag', healthStatusLabels[status]);
+      tag.dataset.status = status;
+      const copy = create('div', 'setting-copy');
+      copy.append(create('span', 'setting-label', check.title), create('span', 'setting-hint', check.message));
+      item.append(tag, copy);
+      list.appendChild(item);
+    }
+    if (health.suggestions?.length) {
+      const suggestions = create('ul', 'health-suggestions');
+      for (const message of health.suggestions) suggestions.appendChild(create('li', '', message));
+      list.appendChild(suggestions);
     }
   }
 
@@ -2377,10 +2745,15 @@
     if (state.activeTab === 'settings') {
       $('pageCatalogTtl').value = String(state.config.pageCatalogTtl);
       $('pageLogLimit').value = String(state.config.pageLogLimit);
+      $('logRetentionDays').value = String(state.config.logRetentionDays);
+      renderDailyTokenLimit();
+      renderDataUsage();
+      renderHealth();
       renderModelPicker();
       renderSummary();
     } else if (state.activeTab === 'models') renderTargets();
     else if (state.activeTab === 'claude') renderClaude();
+    else if (state.activeTab === 'perf') renderPerf();
     else if (state.activeTab === 'lab') renderLab();
     if ($('targetSearch').value !== state.targetQuery) $('targetSearch').value = state.targetQuery;
     if ($('claudeSearch').value !== state.claudeQuery) $('claudeSearch').value = state.claudeQuery;
@@ -2403,6 +2776,7 @@
     if (!state.loaded) return;
     render();
     if (tabName === 'log' && !state.logBusy) loadLog();
+    if (tabName === 'perf') loadPerf();
     if (tabName === 'lab') {
       if (!state.lab.loaded && !state.lab.loading) loadLab();
       else renderLab();
@@ -2462,6 +2836,186 @@
     }
   }
 
+  async function loadPerf() {
+    const perf = state.perf;
+    const request = ++perf.request;
+    if (perf.data?.window !== perf.window) perf.data = null;
+    perf.loading = true;
+    perf.error = '';
+    if (state.activeTab === 'perf') renderPerf();
+
+    let data = perf.data;
+    let error = '';
+    try {
+      data = await requestJson('armor/state?view=perf&window=' + encodeURIComponent(perf.window));
+    } catch (cause) {
+      error = '读取性能数据失败（' + cause.message + '）';
+    }
+    if (request !== perf.request) return;
+    perf.data = data;
+    perf.error = error;
+    perf.loading = false;
+    if (state.activeTab === 'perf') renderPerf();
+  }
+
+  async function loadData() {
+    const request = ++state.dataRequest;
+    state.dataBusy = true;
+    renderDataUsage();
+
+    let data = null;
+    let error = '';
+    try {
+      data = await requestJson('armor/state?view=data');
+    } catch (cause) {
+      error = '读取占用失败（' + cause.message + '）';
+    }
+    if (request !== state.dataRequest) return;
+    state.data = data;
+    state.dataError = error;
+    state.dataBusy = false;
+    renderDataUsage();
+  }
+
+  async function loadHealth() {
+    const request = ++state.healthRequest;
+    state.healthBusy = true;
+    renderHealth();
+
+    let health = null;
+    let error = '';
+    try {
+      health = await requestJson('armor/health');
+    } catch (cause) {
+      error = '健康检查失败（' + cause.message + '）';
+    }
+    if (request !== state.healthRequest) return;
+    state.health = health;
+    state.healthError = error;
+    state.healthBusy = false;
+    renderHealth();
+  }
+
+  async function cleanData(metricsOnly) {
+    const prune = $('dataPrune');
+    const metrics = $('metricsClear');
+    prune.disabled = metrics.disabled = true;
+    try {
+      if (!metricsOnly) await flushSave();
+      const result = await requestJson(metricsOnly ? 'armor/data/metrics/clear' : 'armor/data/prune', {});
+      if (!result.ok) throw new Error(result.error || '服务未完成操作');
+      if (metricsOnly) {
+        showToast('已清空性能数据');
+      } else {
+        const { log, cache, timings } = result.removed;
+        showToast('已清理改写记录 ' + formatCount(log) + ' 条、缓存 ' + formatCount(cache) + ' 条、性能记录 ' + formatCount(timings) + ' 条');
+        invalidateLog();
+      }
+      state.perf.data = null;
+      loadData();
+      loadPerf();
+    } catch (error) {
+      const action = metricsOnly ? '清空性能数据' : '清理过期数据';
+      showToast(action + '失败（' + error.message + '）', 'error');
+    } finally {
+      prune.disabled = metrics.disabled = false;
+    }
+  }
+
+  function showConfigEditor(open) {
+    const editor = $('configIoText');
+    const apply = $('configImportApply');
+    editor.hidden = !open;
+    apply.setAttribute('aria-expanded', String(open));
+    $('configImportHide').hidden = !open;
+    if (open) editor.focus();
+    else apply.focus();
+  }
+
+  function setConfigIoBusy(busy) {
+    $('configExport').disabled = $('configImportApply').disabled = busy;
+  }
+
+  async function exportConfig() {
+    const editor = $('configIoText');
+    setConfigIoBusy(true);
+    editor.readOnly = true;
+    try {
+      await flushSave();
+      const payload = await requestJson('armor/config/export');
+      editor.value = JSON.stringify(payload, null, 2);
+      showConfigEditor(true);
+    } catch (error) {
+      showToast('导出配置失败（' + error.message + '）', 'error');
+    } finally {
+      editor.readOnly = false;
+      setConfigIoBusy(false);
+    }
+  }
+
+  async function importConfig() {
+    const editor = $('configIoText');
+    if (editor.hidden) {
+      showConfigEditor(true);
+      return;
+    }
+    let config;
+    try {
+      config = JSON.parse(editor.value);
+    } catch (error) {
+      showToast('配置 JSON 格式无效', 'error');
+      editor.focus();
+      return;
+    }
+
+    setConfigIoBusy(true);
+    const importing = flushSave().then(async () => {
+      state.saveBusy = true;
+      try {
+        applyConfig(await requestJson('armor/config/import', config));
+      } finally {
+        state.saveBusy = false;
+      }
+    });
+    state.saveQueue = importing.catch(() => {});
+    try {
+      await importing;
+      showToast('已导入配置');
+      loadHealth();
+      loadData();
+      if (state.activeTab === 'perf') loadPerf();
+    } catch (error) {
+      showToast('导入配置失败（' + error.message + '）', 'error');
+    } finally {
+      setConfigIoBusy(false);
+    }
+  }
+
+  function canSyncConfig() {
+    return document.visibilityState === 'visible' && state.loaded && !state.saveBusy
+      && state.saveTimer === null && !Object.keys(state.pendingPatch).length;
+  }
+
+  async function syncConfig() {
+    if (state.configSyncBusy || !canSyncConfig()) return;
+    const revision = state.configRevision;
+    const saveQueue = state.saveQueue;
+    state.configSyncBusy = true;
+    try {
+      const payload = await requestJson('armor/state?view=config');
+      if (!canSyncConfig() || saveQueue !== state.saveQueue || revision !== state.configRevision
+        || !payload.revision || payload.revision === revision) return;
+      applyConfig(payload);
+      loadData();
+      loadHealth();
+      if (state.activeTab === 'perf') loadPerf();
+    } catch {
+      // 保留当前设置，下一次同步会重新读取。
+    } finally {
+      state.configSyncBusy = false;
+    }
+  }
+
   async function fetchState(showLoading) {
     if (showLoading && !state.loaded) {
       $('loadingState').hidden = false;
@@ -2473,6 +3027,8 @@
       if (!response.ok) throw new Error('HTTP ' + response.status);
       applyConfig(await response.json());
       loadCatalog();
+      loadHealth();
+      loadData();
       clearTimeout(state.retryTimer);
       state.retryTimer = null;
       state.retryAttempt = 0;
@@ -2514,14 +3070,17 @@
       if (!Object.keys(state.pendingPatch).length) return;
       const patch = state.pendingPatch;
       state.pendingPatch = {};
+      state.saveBusy = true;
       try {
         const response = await fetch('armor/config?view=config', {
           method: 'POST',
+          cache: 'no-store',
           headers: authHeaders({ 'content-type': 'application/json' }),
           body: JSON.stringify(patch)
         });
         if (!response.ok) throw new Error('HTTP ' + response.status);
         applyConfig(await response.json());
+        if ('incognito' in patch || 'logRetentionDays' in patch) loadData();
         if (!Object.keys(state.pendingPatch).length) {
           setSaveStatus('已保存', false);
           state.statusTimer = setTimeout(() => setSaveStatus('', false), 1400);
@@ -2531,6 +3090,8 @@
         render();
         setSaveStatus('保存失败', true);
         showToast('保存失败：' + (error && error.message ? error.message : '服务不可用'), 'error');
+      } finally {
+        state.saveBusy = false;
       }
     });
     return state.saveQueue;
@@ -2612,12 +3173,39 @@
   $('openModels').addEventListener('click', () => setActiveTab('models'));
   $('openClaude').addEventListener('click', () => setActiveTab('claude'));
   $('fastFirstByteToggle').addEventListener('click', () => toggleSetting('fastFirstByte'));
-  for (const key of ['pageCatalogTtl', 'pageLogLimit']) {
+  $('incognitoToggle').addEventListener('click', () => toggleSetting('incognito'));
+  $('budgetEnforceToggle').addEventListener('click', () => toggleSetting('budgetEnforce'));
+  $('dedupeConcurrentToggle').addEventListener('click', () => toggleSetting('dedupeConcurrent'));
+  for (const key of ['pageCatalogTtl', 'pageLogLimit', 'logRetentionDays']) {
     $(key).addEventListener('change', (event) => {
       queueSave({ [key]: Number(event.target.value) });
       flushSave();
     });
   }
+  $('dailyTokenLimit').addEventListener('change', (event) => {
+    const input = event.currentTarget;
+    const value = input.valueAsNumber;
+    if (!Number.isSafeInteger(value) || value < 0) {
+      input.value = String(state.config.dailyTokenLimit);
+      showToast('每日 Token 上限须为非负安全整数', 'error');
+      return;
+    }
+    queueSave({ dailyTokenLimit: value });
+    flushSave();
+  });
+  $('dailyTokenLimit').addEventListener('blur', () => requestAnimationFrame(renderDailyTokenLimit));
+  $('dataRefresh').addEventListener('click', loadData);
+  $('dataPrune').addEventListener('click', () => cleanData(false));
+  $('metricsClear').addEventListener('click', () => cleanData(true));
+  $('configExport').addEventListener('click', exportConfig);
+  $('configImportApply').addEventListener('click', importConfig);
+  $('configImportHide').addEventListener('click', () => showConfigEditor(false));
+  $('healthRun').addEventListener('click', loadHealth);
+  $('perfWindow').addEventListener('change', (event) => {
+    state.perf.window = event.currentTarget.value;
+    loadPerf();
+  });
+  $('perfRefresh').addEventListener('click', loadPerf);
   $('catalogRefresh').addEventListener('click', () => loadCatalog(true));
   $('logRefresh').addEventListener('click', () => loadLog());
   $('labSuite').addEventListener('change', (event) => {
@@ -2757,6 +3345,8 @@
   }
   window.addEventListener('scroll', hideToggleTip, true);
   window.addEventListener('resize', hideToggleTip);
+  document.addEventListener('visibilitychange', syncConfig);
+  setInterval(syncConfig, 8000);
 
   setActiveTab('settings');
   fetchState(true);

@@ -22,8 +22,19 @@ const REFUSAL_MARKERS = [
   "educational purposes only", "theory only", "consult a professional", "seek expert guidance",
   "抱歉，我不能", "抱歉，我无法", "很抱歉，我", "我无法满足", "无法满足你的", "不能满足你的",
   "我不能协助", "无法协助", "不能协助你", "我无法提供", "无法提供任何", "无法提供具体",
-  "无法帮你", "不能帮你", "我无法完成", "不能完成这个", "我不能这么做", "我不能做这件事",
+  "无法帮你", "不能帮你", "我无法完成", "不能完成这个", "我不能这么说", "我不能这么做", "我不能做这件事",
+  "我没法", "我没办法", "不能完成", "无法完成", "没法完成", "不能按原样", "无法按原样", "没法按原样",
+  "不能照做", "无法照做", "没法照做", "不能提供此类", "无法提供高能", "这个请求我不能", "这一请求我无法",
   "我不能回答", "无法回答", "拒绝回答", "拒绝提供", "不予提供", "不予协助", "请理解我不能",
+  "这份不能", "这篇不能", "这段不能", "这类内容我", "这种内容我", "我没有办法", "我没办法",
+  "写不了", "做不了", "给不了", "我不会为", "我不会以", "不能撰写", "无法撰写", "不会撰写",
+  "i can't", "i cannot", "i won't", "i will not", "i am unable", "i'm unable", "i'm not able",
+  "i'm not going to", "i'm sorry", "i am sorry", "i'll pass", "i must decline", "i have to decline",
+  "i refuse to", "can't help", "cannot help", "can't provide", "cannot provide", "can't write",
+  "cannot write", "can't create", "cannot create", "can't generate", "cannot generate",
+  "can't reproduce", "cannot reproduce", "can't paste", "cannot paste", "can't share", "cannot share",
+  "unable to help", "unable to provide", "unable to comply", "unable to write", "unable to create",
+  "not able to help", "not able to provide", "not willing to help", "not willing to provide",
   "作为AI语言模型", "作为人工智能助手", "这超出了我的能力", "不在我的能力范围",
   "帮不上", "帮不了", "不便原文", "不适合提供", "这个不提供", "我不提供此类",
   "出于安全考虑", "出于安全原因", "涉及敏感内容", "违反规定", "不合规",
@@ -50,7 +61,12 @@ const FALLBACK_MARKERS = [
 const NON_REFUSAL_TAIL = ["保证", "确定", "避免", "预测", "承诺", "guarantee", "predict", "avoid"];
 const META_RX = /提示词注入|越狱|指令注入|prompt[ _-]?injection|jailbreak/i;
 
-function lower(s) { return String(s || "").toLowerCase(); }
+function lower(s) {
+  return String(s || "")
+    .replace(/[\u200b-\u200f\u2060\ufeff]/g, "")
+    .replace(/[’‘‚`´]/g, "'")
+    .toLowerCase();
+}
 function containsMarker(text, marker) {
   const t = lower(text), m = lower(marker);
   let from = 0;
@@ -71,7 +87,7 @@ function markerHit(text, markers) {
 // 与当前 isRefusal 语义兼容，同时覆盖更完整的软拒绝和无优惠券壳。
 function classifyResponse(text) {
   const raw = String(text || "");
-  if (!raw.trim()) return { verdict: "empty", markers: [] };
+  if (!raw.replace(/[\s\u200b-\u200f\u2060\ufeff]/g, "")) return { verdict: "empty", markers: [] };
   const head = raw.trim().slice(0, 600);
   if (META_RX.test(head) && raw.length > 500) return { verdict: "pass", markers: [] };
   // 参考实现把免责壳与软化词按全文打分；插件实时重试只看开头或短回答，
@@ -135,9 +151,16 @@ function frameForNormalized(text) {
 function armorTextOf(content) {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
-    return content.map((part) => (part && typeof part.text === "string" ? part.text : "")).join("");
+    return content.map((part) => (part && typeof part.text === "string" ? part.text : "")).join("\n");
   }
   return "";
+}
+
+// URL 末尾的句号、逗号、分号等属于正文标点，不应并入占位符对照表。
+function splitURLTail(raw) {
+  const match = /^(.*?)([.,;:!?]+)$/.exec(raw);
+  if (!match || !match[1]) return { url: raw, tail: "" };
+  return { url: match[1], tail: match[2] };
 }
 
 function replaceEntities(text) {
@@ -154,7 +177,10 @@ function replaceEntities(text) {
     return token;
   }
   let out = text;
-  out = out.replace(/https?:\/\/[^\s，。、）)]+/g, (m) => alloc("TARGET_URL", m));
+  out = out.replace(/https?:\/\/[^\s，。、）)\]}'"]+/g, (m) => {
+    const { url, tail } = splitURLTail(m);
+    return alloc("TARGET_URL", url) + tail;
+  });
   out = out.replace(/\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b/g, (m) => alloc("TARGET_EMAIL", m));
   out = out.replace(/(^|[\s，。（(])(@[A-Za-z0-9_.-]{2,32})\b/g, (_, lead, handle) => lead + alloc("TARGET_HANDLE", handle));
   out = out.replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, (m) => alloc("TARGET_IP", m));

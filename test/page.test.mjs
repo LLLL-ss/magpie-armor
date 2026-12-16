@@ -37,7 +37,8 @@ test('settings and activity stay independent of the model catalog', async t => {
   writeFileSync(join(home, 'rewrites.jsonl'), Array.from({ length: 25 }, (_, id) => JSON.stringify({ id })).join('\n') + '\nbroken');
   writeFileSync(join(home, 'rewrites.json'), '{"a":1,"b":2}');
   const first = await get('state?view=config');
-  assert.deepEqual(Object.keys(first), ['config']);
+  assert.deepEqual(Object.keys(first), ['config', 'revision']);
+  assert.match(first.revision, /^[0-9a-f]{12}$/);
   assert.equal(first.config.pageCatalogTtl, 15);
   assert.equal(first.config.pageLogLimit, 20);
   assert.equal(first.config.fastFirstByte, true);
@@ -46,7 +47,9 @@ test('settings and activity stay independent of the model catalog', async t => {
   assert.equal((await post({ fastFirstByte: true })).status, 200);
   for (const [pageCatalogTtl, pageLogLimit] of [[0, 5], [15, 20], [60, 10], [300, 5]]) {
     const result = await (await post({ pageCatalogTtl, pageLogLimit })).json();
-    assert.deepEqual(result, { config: { ...first.config, pageCatalogTtl, pageLogLimit } });
+    assert.deepEqual(result.config, { ...first.config, pageCatalogTtl, pageLogLimit });
+    assert.match(result.revision, /^[0-9a-f]{12}$/);
+    assert.equal((await get('state?view=config')).revision, result.revision);
     assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), result.config);
     const activity = await get('state?view=log');
     assert.deepEqual(activity, { cache: 2, cached: [], log: Array.from({ length: pageLogLimit }, (_, i) => ({ id: 24 - i })) });
