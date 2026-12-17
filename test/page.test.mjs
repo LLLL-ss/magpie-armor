@@ -43,9 +43,12 @@ test('settings and activity stay independent of the model catalog', async t => {
   assert.equal(first.config.pageLogLimit, 20);
   assert.equal(first.config.fastFirstByte, true);
   assert.equal(first.config.showReasoning, false);
+  assert.equal(first.config.bestOfN, false);
   assert.equal((await (await post({ fastFirstByte: false })).json()).config.fastFirstByte, false);
   assert.equal((await get('state?view=config')).config.fastFirstByte, false);
   assert.equal((await post({ fastFirstByte: true })).status, 200);
+  assert.equal((await (await post({ bestOfN: true })).json()).config.bestOfN, true);
+  assert.equal((await (await post({ bestOfN: false })).json()).config.bestOfN, false);
   for (const [pageCatalogTtl, pageLogLimit] of [[0, 5], [15, 20], [60, 10], [300, 5]]) {
     const result = await (await post({ pageCatalogTtl, pageLogLimit })).json();
     assert.deepEqual(result.config, { ...first.config, pageCatalogTtl, pageLogLimit });
@@ -56,12 +59,18 @@ test('settings and activity stay independent of the model catalog', async t => {
     assert.deepEqual(activity, { cache: 2, cached: [], log: Array.from({ length: pageLogLimit }, (_, i) => ({ id: 24 - i })) });
   }
   const saved = readFileSync(file, 'utf8');
-  for (const patch of [{ fastFirstByte: 'yes' }, { showReasoning: 'yes' }, { pageCatalogTtl: -1 }, { pageLogLimit: 21, pageCatalogTtl: 0 }, { pageLogLimit: '5' }]) {
+  for (const patch of [{ fastFirstByte: 'yes' }, { showReasoning: 'yes' }, { bestOfN: 'yes' }, { pageCatalogTtl: -1 }, { pageLogLimit: 21, pageCatalogTtl: 0 }, { pageLogLimit: '5' }]) {
     assert.equal((await post(patch)).status, 400);
     assert.equal(readFileSync(file, 'utf8'), saved);
   }
   assert.deepEqual(await (await post({}, 'log/clear?view=log')).json(), { ok: true, cache: 0, cached: [], log: [] });
   assert.equal(calls, 0);
+});
+
+test('settings page exposes the best-of-N toggle', () => {
+  const html = readFileSync(new URL('../page/ui.html', import.meta.url), 'utf8');
+  assert.match(html, /id="bestOfNToggle"/);
+  assert.match(html, /toggleSetting\('bestOfN'\)/);
 });
 
 test('catalog shares pending work, honors cache preferences and recovers after failure', async t => {

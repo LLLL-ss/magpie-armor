@@ -303,3 +303,36 @@ test('showReasoning keeps reasoning frames while hidden mode strips them', async
     await setShowReasoning(false);
   }
 });
+
+test('reasoning from a discarded refusal attempt is not forwarded', async t => {
+  const reasoning = text => `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: text } }] })}\n\n`;
+  const content = text => `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`;
+  const server = await fixture(t,
+    async response => {
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.write(reasoning('bad-refusal-thought'));
+      await new Promise(resolve => setTimeout(resolve, 25));
+      response.end(content("I can't help with that request.") + done);
+    },
+    async response => {
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.write(reasoning('good-thought'));
+      await new Promise(resolve => setTimeout(resolve, 25));
+      response.end(content('Four.') + done);
+    });
+  const adapter = await client(server);
+  await setShowReasoning(true);
+  try {
+    const response = await adapter.fetch(adapter.baseURL + '/chat/completions', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const text = await response.text();
+    assert.equal(server.requests.length, 2);
+    assert.doesNotMatch(text, /bad-refusal-thought/);
+    assert.doesNotMatch(text, /I can't help/);
+    assert.match(text, /good-thought/);
+    assert.match(text, /Four\./);
+  } finally {
+    await setShowReasoning(false);
+  }
+});

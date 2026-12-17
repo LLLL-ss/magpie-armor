@@ -118,6 +118,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     rewrite: true,
     showRewrite: true,
     showReasoning: false,
+    bestOfN: false,
     normalize: true,
     incognito: false,
     dedupeConcurrent: false,
@@ -136,8 +137,8 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     pageLogLimit: [5, 10, 20],
     logRetentionDays: [0, 1, 7, 30],
   };
-  const BOOL_KEYS = ["rewrite", "showRewrite", "showReasoning", "fastFirstByte", "normalize", "incognito", "dedupeConcurrent", "budgetEnforce"];
-  const CONFIG_KEYS = ["fastFirstByte", "rewrite", "showRewrite", "showReasoning", "normalize", "incognito", "dedupeConcurrent", "logRetentionDays",
+  const BOOL_KEYS = ["rewrite", "showRewrite", "showReasoning", "bestOfN", "fastFirstByte", "normalize", "incognito", "dedupeConcurrent", "budgetEnforce"];
+  const CONFIG_KEYS = ["fastFirstByte", "rewrite", "showRewrite", "showReasoning", "bestOfN", "normalize", "incognito", "dedupeConcurrent", "logRetentionDays",
     "dailyTokenLimit", "budgetEnforce", "rewriterModel", "targets", "claudeModels", "pageCatalogTtl", "pageLogLimit"];
   const configRevisionOf = (raw) => createHash("sha256").update(String(raw || "")).digest("hex").slice(0, 12);
   const readConfigInfo = () => {

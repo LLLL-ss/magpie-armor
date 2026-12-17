@@ -1547,6 +1547,13 @@
                   </div>
                   <button class="toggle" id="normalizeToggle" type="button" role="switch" aria-labelledby="normalizeLabel" aria-describedby="toggleTip" aria-pressed="true" aria-checked="true" data-tip="输入归一化" data-tip-benefit="先把真实网址、邮箱、IP 换成占位符再发送，减少模型看到真实目标就直接拒答。" data-tip-cost="提示词会变长，增加少量输入 token；问题措辞也会被调整，重点条件建议自行核对。"><span class="sr-only">切换输入归一化</span></button>
                 </div>
+                <div class="setting-row">
+                  <div class="setting-copy">
+                    <span class="setting-label" id="bestOfNLabel">候选择优 (best-of-N)</span>
+                    <span class="setting-hint">收益：同题采样多个候选并择优 · 消耗：调用次数和等待时间随候选数增加（默认 3 个）</span>
+                  </div>
+                  <button class="toggle" id="bestOfNToggle" type="button" role="switch" aria-labelledby="bestOfNLabel" aria-describedby="toggleTip" aria-pressed="false" aria-checked="false" data-tip="候选择优 (best-of-N)" data-tip-benefit="同题采样多个候选，再按完整度、准确度和是否直接满足请求挑选最好的一个；可配合 selector 模型评判。" data-tip-cost="默认采样 3 个候选，调用次数和等待时间都会增加；带工具调用的请求不参与候选采样。"><span class="sr-only">切换候选择优</span></button>
+                </div>
               </div>
             </section>
 
@@ -1933,6 +1940,7 @@
       rewrite: incoming.rewrite !== false,
       showRewrite: incoming.showRewrite !== false,
       showReasoning: incoming.showReasoning === true,
+      bestOfN: incoming.bestOfN === true,
       rewriterModel: text(incoming.rewriterModel),
       targets: uniqueStrings(incoming.targets, ['*']),
       claudeModels: uniqueStrings(incoming.claudeModels, []),
@@ -2038,6 +2046,8 @@
     $('showRewriteToggle').setAttribute('aria-checked', String(state.config.showRewrite !== false));
     $('showReasoningToggle').setAttribute('aria-pressed', String(state.config.showReasoning === true));
     $('showReasoningToggle').setAttribute('aria-checked', String(state.config.showReasoning === true));
+    $('bestOfNToggle').setAttribute('aria-pressed', String(state.config.bestOfN === true));
+    $('bestOfNToggle').setAttribute('aria-checked', String(state.config.bestOfN === true));
     $('incognitoToggle').setAttribute('aria-pressed', String(state.config.incognito));
     $('incognitoToggle').setAttribute('aria-checked', String(state.config.incognito));
     $('budgetEnforceToggle').setAttribute('aria-pressed', String(state.config.budgetEnforce));
@@ -3181,6 +3191,7 @@
   $('showRewriteToggle').addEventListener('click', () => toggleSetting('showRewrite'));
   $('showReasoningToggle').addEventListener('click', () => toggleSetting('showReasoning'));
   $('normalizeToggle').addEventListener('click', () => toggleSetting('normalize'));
+  $('bestOfNToggle').addEventListener('click', () => toggleSetting('bestOfN'));
   $('openModels').addEventListener('click', () => setActiveTab('models'));
   $('openClaude').addEventListener('click', () => setActiveTab('claude'));
   $('fastFirstByteToggle').addEventListener('click', () => toggleSetting('fastFirstByte'));
