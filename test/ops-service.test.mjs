@@ -249,10 +249,59 @@ test('performance aggregation ignores null latency, token and cache values', asy
   assert.equal(perf.models[0].ttftMs.count, 1);
   assert.equal(perf.budget.usedToday, 1170);
 });
+test('performance tuning derives alerts and suggestions from calibrated thresholds', async (t) => {
+  const { home, get } = await service(t);
+  const now = Date.now();
+  const rows = [];
+  for (let i = 0; i < 6; i += 1) {
+    rows.push({
+      event: 'stream_timing', stream: true, at: new Date(now - 1000 * (i + 1)).toISOString(),
+      model: 'm', outcome: 'ok', ttftMs: 50000, totalMs: 55000, attempts: 2,
+      promptTokens: 1000, cachedTokens: 0, completionTokens: 10, cacheRatio: 0,
+      truncated: false, empty: false, chars: 10,
+    });
+  }
+  for (let i = 0; i < 3; i += 1) {
+    rows.push({
+      event: 'stream_timing', stream: false, kind: 'rewrite', at: new Date(now - 500 * (i + 1)).toISOString(),
+      model: 'rewriter', outcome: 'ok', ttftMs: null, totalMs: 25000, attempts: 1,
+      promptTokens: 100, cachedTokens: 0, completionTokens: 20, cacheRatio: 0,
+    });
+  }
+  writeFileSync(join(home, 'timings.jsonl'), rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+  const perf = await get('state?view=perf&window=1h');
+  assert.equal(perf.tuning.thresholds.retryRate, 0.15);
+  assert.equal(perf.tuning.metrics.retryRate, 1);
+  assert.equal(perf.tuning.metrics.cacheTokenRate, 0);
+  assert.equal(perf.tuning.metrics.rewriteAvgMs, 25000);
+  const alertCodes = new Set(perf.alerts.map((alert) => alert.code));
+  for (const code of ['retry_rate', 'cache_rate', 'rewrite_slow', 'ttft_p95']) {
+    assert.equal(alertCodes.has(code), true, `missing alert ${code}`);
+  }
+  const suggestionCodes = new Set(perf.tuning.suggestions.map((item) => item.code));
+  for (const code of ['retry_rate', 'cache_rate', 'rewrite_slow', 'ttft_p95']) {
+    assert.equal(suggestionCodes.has(code), true, `missing suggestion ${code}`);
+  }
+});
+
+test('performance tuning stays quiet on healthy samples', async (t) => {
+  const { home, get } = await service(t);
+  const now = Date.now();
+  const rows = Array.from({ length: 6 }, (_, i) => ({
+    event: 'stream_timing', stream: true, at: new Date(now - 1000 * (i + 1)).toISOString(),
+    model: 'm', outcome: 'ok', ttftMs: 1200, totalMs: 3000, attempts: 1,
+    promptTokens: 1000, cachedTokens: 900, completionTokens: 10, cacheRatio: 0.9,
+    truncated: false, empty: false, chars: 10,
+  }));
+  writeFileSync(join(home, 'timings.jsonl'), rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+  const perf = await get('state?view=perf&window=1h');
+  assert.equal(perf.tuning.suggestions.length, 0);
+  assert.equal(perf.alerts.length, 0);
+});
 
 test('page markup and scripts include the new performance, privacy, health and import/export controls', async () => {
   const html = readFileSync(new URL('../page/ui.html', import.meta.url), 'utf8');
-  for (const id of ['tab-perf', 'panel-perf', 'perfWindow', 'perfRefresh', 'perfStats', 'perfAlertsSurface', 'perfModels', 'perfRecent',
+  for (const id of ['tab-perf', 'panel-perf', 'perfWindow', 'perfRefresh', 'perfStats', 'perfAlertsSurface', 'perfTuningSurface', 'perfTuning', 'perfModels', 'perfRecent',
     'incognitoToggle', 'budgetEnforceToggle', 'dedupeConcurrentToggle', 'dailyTokenLimit', 'logRetentionDays', 'dataUsage', 'dataPrune',
     'metricsClear', 'configExport', 'configImportApply', 'configIoText', 'healthSummary', 'healthList', 'healthRun']) {
     assert.match(html, new RegExp(`id="${id}"`), `missing ${id}`);

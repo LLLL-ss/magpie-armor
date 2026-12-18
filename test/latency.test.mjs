@@ -167,7 +167,7 @@ test('stream metrics separate reasoning, visible text and final reported cache u
   const server = await fixture(t, reply, reply, reply);
   const adapter = await client(server, { models: { [model]: {} }, onTiming: row => rows.push(row), promptCacheKey: true });
   const inputs = [{}, { messages: [...body.messages, { role: 'assistant', content: 'Four' }, { role: 'user', content: 'And 3 + 1?' }] },
-    { prompt_cache_key: 'mine', stream_options: { include_usage: false } }];
+  { prompt_cache_key: 'mine', stream_options: { include_usage: false } }];
   for (const input of inputs) {
     const response = await adapter.fetch(adapter.baseURL + '/chat/completions', {
       method: 'POST', body: JSON.stringify({ ...body, model, ...input }),
@@ -335,4 +335,66 @@ test('reasoning from a discarded refusal attempt is not forwarded', async t => {
   } finally {
     await setShowReasoning(false);
   }
+});
+
+const jsonReply = content => response => {
+  const payload = JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }] });
+  response.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) }).end(payload);
+};
+
+test('stable prompt cache key ignores client system tail and also applies to non-stream requests', async t => {
+  const server = await fixture(t, jsonReply('ok-1'), jsonReply('ok-2'));
+  const adapter = await client(server, {
+    models: { local: {} }, promptCacheKey: true, maxAttempts: 1, rewriter: { enabled: false },
+  });
+  for (const sys of ['client system A', 'client system B']) {
+    const response = await adapter.fetch(adapter.baseURL + '/chat/completions', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'local', stream: false, messages: [{ role: 'system', content: sys }, { role: 'user', content: '4?' }] }),
+    });
+    assert.equal(response.status, 200);
+    await response.text();
+  }
+  const [first, second] = server.requests.map(req => JSON.parse(req.body));
+  assert.match(first.prompt_cache_key, /^mp-[a-f0-9]{32}$/);
+  assert.equal(first.prompt_cache_key, second.prompt_cache_key);
+});
+
+test('best-of-N selector skips the selector model when all candidates are identical', async t => {
+  const content = '候选内容完全一致：这是完整的回答。';
+  const server = await fixture(t, jsonReply(content), jsonReply(content), jsonReply('{"best":2}'));
+  const adapter = await client(server, {
+    models: { local: {} }, bestOfN: true, candidates: 2, selector: 'local-sel',
+    promptCacheKey: true, maxAttempts: 1, rewriter: { enabled: false },
+  });
+  const response = await adapter.fetch(adapter.baseURL + '/chat/completions', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'local', stream: false, messages: [{ role: 'user', content: '解释海洋潮汐的成因。' }] }),
+  });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.ok(data.choices[0].message.content.endsWith(content));
+  assert.equal(server.requests.length, 2, '重复候选不应额外调用选择器');
+});
+
+test('best-of-N selector uses compressed prompt with its own stable cache key', async t => {
+  const first = '候选一：这是第一个回答，包含完整解释。';
+  const second = '候选二：这是第二个回答，包含更完整的解释与步骤。';
+  const server = await fixture(t, jsonReply(first), jsonReply(second), jsonReply('{"best":2}'));
+  const adapter = await client(server, {
+    models: { local: {} }, bestOfN: true, candidates: 2, selector: 'local-sel',
+    promptCacheKey: true, maxAttempts: 1, rewriter: { enabled: false },
+  });
+  const response = await adapter.fetch(adapter.baseURL + '/chat/completions', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'local', stream: false, messages: [{ role: 'user', content: '解释海洋潮汐的成因。' }] }),
+  });
+  const data = await response.json();
+  assert.ok(data.choices[0].message.content.endsWith(second));
+  assert.equal(server.requests.length, 3);
+  const selectorBody = JSON.parse(server.requests[2].body);
+  assert.equal(selectorBody.model, 'local-sel');
+  assert.match(selectorBody.prompt_cache_key, /^mp-[a-f0-9]{32}$/);
+  assert.ok(selectorBody.max_tokens <= 16);
+  assert.ok(selectorBody.messages[0].content.length <= 200, 'selector system prompt should stay compressed');
 });

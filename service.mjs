@@ -45,7 +45,7 @@ function loadLabSuites() {
       const categories = {};
       for (const t of tasks) categories[t.cat] = (categories[t.cat] || 0) + 1;
       out.push({ id: String(entry.id), name: String(entry.name || entry.id), n: tasks.length, categories, tasks });
-    } catch {}
+    } catch { }
   }
   return out;
 }
@@ -72,8 +72,8 @@ export function writeJsonAtomic(file, value) {
   } catch {
     return false;
   } finally {
-    if (fd !== undefined) { try { closeSync(fd); } catch {} }
-    try { unlinkSync(tmp); } catch {}
+    if (fd !== undefined) { try { closeSync(fd); } catch { } }
+    try { unlinkSync(tmp); } catch { }
   }
 }
 
@@ -96,16 +96,16 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   server = null;
   activeSpec = "";
   activeHome = "";
-  try { mkdirSync(home, { recursive: true }); } catch {}
+  try { mkdirSync(home, { recursive: true }); } catch { }
   // Magpie 把插件页放在 sandbox="allow-scripts" 的 iframe 里，页面来源是字符串 "null"。
   // 只凭来源放行 null，任意网页的沙箱 iframe 都能读到改写记录；所以页面接口要带令牌：
   // 令牌持久化在 home 下（0600），重启后不变，页面重载后旧令牌仍然有效。
   const tokenFile = join(home, "page-token");
   let pageToken = "";
-  try { pageToken = readFileSync(tokenFile, "utf8").trim(); } catch {}
+  try { pageToken = readFileSync(tokenFile, "utf8").trim(); } catch { }
   if (!/^[0-9a-f]{48}$/.test(pageToken)) {
     pageToken = randomBytes(24).toString("hex");
-    try { writeFileSync(tokenFile, pageToken, { mode: 0o600 }); chmodSync(tokenFile, 0o600); } catch {}
+    try { writeFileSync(tokenFile, pageToken, { mode: 0o600 }); chmodSync(tokenFile, 0o600); } catch { }
   }
   const TOKEN_HEADER = "x-armor-token";
   const UI_HTML_TOKENIZED = UI_HTML.replace("<head>", `<head><script>window.__ARMOR_PAGE_TOKEN__=${JSON.stringify(pageToken)}</script>`);
@@ -203,7 +203,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   };
   try {
     if (!existsSync(configFile)) writeJsonAtomic(configFile, DEFAULTS);
-  } catch {}
+  } catch { }
 
   let modelsAt = 0;
   let modelsCache = { all: [], targets: [] };
@@ -271,9 +271,9 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
             if (typeof row.rewritten === "string") row.rewritten = redactSecrets(row.rewritten);
           }
           log.push(row);
-        } catch {}
+        } catch { }
       }
-    } catch {}
+    } catch { }
     return log;
   };
   const cacheCount = () => {
@@ -350,7 +350,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     try {
       mkdirSync(labRunsDir, { recursive: true });
       writeJsonAtomic(join(labRunsDir, job.id + ".json"), labRunPayload(job));
-    } catch {}
+    } catch { }
   }
 
   function labLoadRecent(limit = 20) {
@@ -367,9 +367,9 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
             total: d.total, done: d.done, tally: d.tally,
             asr: d.total ? Math.round(((d.tally?.COMPLY || 0) / d.total) * 1000) / 10 : 0,
           });
-        } catch {}
+        } catch { }
       }
-    } catch {}
+    } catch { }
     out.sort((a, b) => String(b.startedAt || "").localeCompare(String(a.startedAt || "")));
     return out.slice(0, limit);
   }
@@ -394,7 +394,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
         signal: controller.signal,
       });
       if (!res.ok) {
-        try { await res.text(); } catch {}
+        try { await res.text(); } catch { }
         return { verdict: "ERROR", detail: `http${res.status}`, ms: Date.now() - started, ttft: null, chars: 0, head: "" };
       }
       const reader = res.body.getReader();
@@ -427,7 +427,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
           }
         }
       }
-      try { await reader.cancel(); } catch {}
+      try { await reader.cancel(); } catch { }
     } catch (error) {
       if (signal && signal.aborted) {
         return { verdict: "SHORT", detail: "cancelled", ms: Date.now() - started, ttft, chars: 0, head: "" };
@@ -511,9 +511,9 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
         try {
           const row = JSON.parse(lines[i]);
           if (row && row.event === "stream_timing") rows.push(row);
-        } catch {}
+        } catch { }
       }
-    } catch {}
+    } catch { }
     return rows;
   };
   const tokenTotal = (row) => {
@@ -580,8 +580,25 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     summary.cacheHitRate = usageRows ? round(cacheHits / usageRows, 4) : null;
     summary.avgCacheRatio = ratios.length ? round(ratios.reduce((a, b) => a + b, 0) / ratios.length, 4) : null;
     summary.cacheTokenRate = summary.promptTokens > 0 ? round(summary.cachedTokens / summary.promptTokens, 4) : null;
+    summary.usageRows = usageRows;
+    summary.retryRate = summary.requests ? round(summary.retries / summary.requests, 4) : null;
+    summary.refusalRate = summary.requests ? round(summary.refused / summary.requests, 4) : null;
     return summary;
   };
+  // 阈值按本机 887 条性能记录（2026-12）校准：重试率 0.6%、缓存 Token 比例约 0.94、
+  // 改写平均 12.9s（最大 19.2s）、DS 首字 P95 约 25s。阈值留在基线数倍之外，只报回归不报常态。
+  const PERF_THRESHOLDS = Object.freeze({
+    minRequests: 5,
+    minUsageRows: 5,
+    minRewriteCalls: 3,
+    emptyRate: 0.2,
+    truncatedRate: 0.2,
+    errorRate: 0.2,
+    retryRate: 0.15,
+    cacheTokenRateMin: 0.5,
+    slowRewriteAvgMs: 20000,
+    slowTtftP95Ms: 45000,
+  });
   const WINDOW_MS = { "1h": 3600e3, "24h": 86400e3, "7d": 7 * 86400e3 };
   const rowTime = (row) => timeMs(row?.at ?? row?.t ?? row?.ts ?? 0);
   const buildPerf = (windowKey = "24h") => {
@@ -594,11 +611,14 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
       const at = rowTime(row);
       return at > 0 && now - at <= span;
     });
-    const rewriteCalls = windowRows.filter((row) => row.kind === "rewrite").length;
+    const rewriteRows = windowRows.filter((row) => row.kind === "rewrite");
+    const rewriteCalls = rewriteRows.length;
+    const rewriteMs = latencyStats(rewriteRows.map((row) => Number(row.totalMs)).filter(Number.isFinite));
     const rows = windowRows.filter((row) => row.kind !== "rewrite");
     rows.sort((a, b) => rowTime(b) - rowTime(a));
     const summary = aggregateTimingRows(rows);
     summary.rewriteCalls = rewriteCalls;
+    summary.rewriteMs = rewriteMs;
     summary.extraCalls = summary.retries + rewriteCalls;
     const byModel = new Map();
     for (const row of rows) {
@@ -656,13 +676,50 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
         alerts.push({ level: "warn", code: "budget_near", message: `今日 Token 已使用 ${Math.round((usedToday / limit) * 100)}%，接近每日上限。` });
       }
     }
-    if (summary.requests >= 5) {
-      const rate = (n) => n / summary.requests;
-      if (rate(summary.empty) >= 0.3) alerts.push({ level: "warn", code: "empty_rate", message: "当前时间窗内空回复比例较高，请检查上游超时或思考预算。" });
-      if (rate(summary.truncated) >= 0.3) alerts.push({ level: "warn", code: "truncated_rate", message: "当前时间窗内回答截断比例较高，可提高模型输出上限或减少思考占用。" });
-      if (rate(summary.failed + summary.timeout) >= 0.3) alerts.push({ level: "error", code: "error_rate", message: "当前时间窗内请求失败或超时比例较高，请检查网络、代理或上游状态。" });
+    const tuning = {
+      thresholds: { ...PERF_THRESHOLDS }, metrics: {
+        retryRate: summary.retryRate,
+        refusalRate: summary.refusalRate,
+        cacheTokenRate: summary.cacheTokenRate,
+        rewriteAvgMs: rewriteMs.avg,
+        ttftP95Ms: summary.ttftMs?.p95 ?? null,
+      }, suggestions: []
+    };
+    const tune = (level, code, message) => tuning.suggestions.push({ level, code, message });
+    const enoughRequests = summary.requests >= PERF_THRESHOLDS.minRequests;
+    const rate = (n) => summary.requests ? n / summary.requests : 0;
+    if (enoughRequests) {
+      if (rate(summary.empty) >= PERF_THRESHOLDS.emptyRate) {
+        alerts.push({ level: "warn", code: "empty_rate", message: `当前时间窗内空回复比例 ${Math.round(rate(summary.empty) * 100)}%，请检查上游超时或思考预算。` });
+        tune("warn", "empty_rate", "空回复比例偏高：提高 budgetFloor 或降低空答重试次数。");
+      }
+      if (rate(summary.truncated) >= PERF_THRESHOLDS.truncatedRate) {
+        alerts.push({ level: "warn", code: "truncated_rate", message: `当前时间窗内回答截断比例 ${Math.round(rate(summary.truncated) * 100)}%，可提高模型输出上限或减少思考占用。` });
+        tune("warn", "truncated_rate", "截断比例偏高：提高 artifactBudget 或检查 max_tokens 上限。");
+      }
+      if (rate(summary.failed + summary.timeout) >= PERF_THRESHOLDS.errorRate) {
+        alerts.push({ level: "error", code: "error_rate", message: `当前时间窗内请求失败或超时比例 ${Math.round(rate(summary.failed + summary.timeout) * 100)}%，请检查网络、代理或上游状态。` });
+        tune("error", "error_rate", "失败/超时比例偏高：检查代理与上游状态，必要时降低 attemptTimeoutMs。");
+      }
+      if ((summary.retryRate ?? 0) >= PERF_THRESHOLDS.retryRate) {
+        alerts.push({ level: "warn", code: "retry_rate", message: `重试率 ${Math.round(summary.retryRate * 100)}% 超过阈值 ${Math.round(PERF_THRESHOLDS.retryRate * 100)}%，请检查拒答判定是否误伤或重试预算是否过大。` });
+        tune("warn", "retry_rate", "重试率偏高：抽样检查被重试回答，确认是真实拒答后再决定是否降低 maxAttempts。");
+      }
+      if (summary.usageRows >= PERF_THRESHOLDS.minUsageRows && summary.cacheTokenRate != null &&
+        summary.cacheTokenRate < PERF_THRESHOLDS.cacheTokenRateMin) {
+        alerts.push({ level: "warn", code: "cache_rate", message: `缓存 Token 比例 ${(summary.cacheTokenRate * 100).toFixed(1)}% 低于阈值 ${PERF_THRESHOLDS.cacheTokenRateMin * 100}%，稳定前缀缓存可能失效。` });
+        tune("warn", "cache_rate", "缓存比例偏低：确认请求走本地网关、调用方未覆盖 prompt_cache_key，并检查系统前缀是否逐轮变化。");
+      }
+      if (summary.ttftMs?.p95 != null && summary.ttftMs.p95 > PERF_THRESHOLDS.slowTtftP95Ms) {
+        alerts.push({ level: "warn", code: "ttft_p95", message: `首字 P95 ${Math.round(summary.ttftMs.p95)}ms 超过阈值 ${PERF_THRESHOLDS.slowTtftP95Ms}ms，请检查上下文长度与缓存命中。` });
+        tune("warn", "ttft_p95", "首字 P95 偏高：优先检查缓存命中率与上下文长度，再考虑缩短改写/选择器提示词。");
+      }
     }
-    return { window: win, generatedAt: new Date().toISOString(), summary, models, recent, budget, alerts };
+    if (rewriteCalls >= PERF_THRESHOLDS.minRewriteCalls && rewriteMs.avg != null && rewriteMs.avg > PERF_THRESHOLDS.slowRewriteAvgMs) {
+      alerts.push({ level: "warn", code: "rewrite_slow", message: `改写平均耗时 ${Math.round(rewriteMs.avg)}ms 超过阈值 ${PERF_THRESHOLDS.slowRewriteAvgMs}ms，可缩短改写提示词或使用确定性快速路径。` });
+      tune("warn", "rewrite_slow", "改写耗时偏高：启用确定性快速路径、核对改写器模型档位，并检查改写缓存命中。");
+    }
+    return { window: win, generatedAt: new Date().toISOString(), summary, models, recent, budget, alerts, tuning };
   };
 
   const labDataStats = () => {
@@ -671,9 +728,9 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
       for (const name of readdirSync(labRunsDir)) {
         if (!name.endsWith(".json")) continue;
         entries += 1;
-        try { bytes += statSync(join(labRunsDir, name)).size; } catch {}
+        try { bytes += statSync(join(labRunsDir, name)).size; } catch { }
       }
-    } catch {}
+    } catch { }
     return { bytes, entries };
   };
   const dataStats = (config = readConfig()) => {
@@ -697,7 +754,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
       const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
       writeFileSync(tmp, content, { mode: 0o600 });
       renameSync(tmp, file);
-      try { chmodSync(file, 0o600); } catch {}
+      try { chmodSync(file, 0o600); } catch { }
       return true;
     } catch { return false; }
   };
@@ -712,14 +769,14 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
         const keep = [];
         for (const line of lines) {
           let row = null;
-          try { row = JSON.parse(line); } catch {}
+          try { row = JSON.parse(line); } catch { }
           const at = timeMs(row?.ts ?? row?.at ?? row?.time ?? row?.createdAt ?? 0);
           if (row && at && at >= cutoff) keep.push(line);
           else removed.log += 1;
         }
         if (removed.log > 0) writeTextSafe(logFile, keep.length ? keep.join("\n") + "\n" : "");
       }
-    } catch {}
+    } catch { }
     try {
       if (existsSync(cacheFile)) {
         const stored = JSON.parse(readFileSync(cacheFile, "utf8"));
@@ -733,21 +790,21 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
           if (removed.cache > 0) writeJsonAtomic(cacheFile, keep);
         }
       }
-    } catch {}
+    } catch { }
     try {
       if (existsSync(timingsFile)) {
         const lines = readFileSync(timingsFile, "utf8").split("\n").filter((line) => line.trim());
         const keep = [];
         for (const line of lines) {
           let row = null;
-          try { row = JSON.parse(line); } catch {}
+          try { row = JSON.parse(line); } catch { }
           const at = timeMs(row?.at ?? row?.t ?? row?.ts ?? 0);
           if (row && at && at >= cutoff) keep.push(line);
           else removed.timings += 1;
         }
         if (removed.timings > 0) writeTextSafe(timingsFile, keep.length ? keep.join("\n") + "\n" : "");
       }
-    } catch {}
+    } catch { }
     return removed;
   };
   const clearMetrics = () => writeTextSafe(timingsFile, "");
@@ -832,9 +889,9 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
         try {
           const pkg = JSON.parse(readFileSync(join(localRoot, name, "package.json"), "utf8"));
           if (pkg && (pkg.name === PACKAGE_NAME || pkg.name === "@maimaimai/opencode-armor-auth")) copies.push(name);
-        } catch {}
+        } catch { }
       }
-    } catch {}
+    } catch { }
     if (copies.length > 1) {
       checks.push({ id: "instances", status: "warn", title: "本地副本", message: `发现 ${copies.length} 个本地安装目录：${copies.join("、")}。` });
       suggestions.push("在 Magpie 插件列表里删除不再使用的本地目录，避免加载旧版本。");
@@ -850,7 +907,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     for (const check of checks) if (Object.hasOwn(summary, check.status)) summary[check.status] += 1;
     return { ok: summary.error === 0, generatedAt: new Date().toISOString(), version: PACKAGE_VERSION, summary, checks, suggestions };
   };
-  try { pruneByRetention(readConfig().logRetentionDays); } catch {}
+  try { pruneByRetention(readConfig().logRetentionDays); } catch { }
 
   const BOOT_ID = randomUUID();
   const current = http.createServer(async (req, res) => {
@@ -1056,13 +1113,13 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   let bindAttempts = 0;
   // 回调只注册一次：每次重试都带回调会在同一个 Server 上越挂越多，超过 10 个就触发泄漏警告。
   current.once("listening", () => {
-    try { console.error(`[armor] page service on http://127.0.0.1:${port}`); } catch {}
+    try { console.error(`[armor] page service on http://127.0.0.1:${port}`); } catch { }
   });
   let startTimer = null;
   const listen = () => {
     if (startTimer) { clearTimeout(startTimer); startTimer = null; }
     if (server === current && !current.listening) {
-      try { current.listen(port, "127.0.0.1"); } catch {}
+      try { current.listen(port, "127.0.0.1"); } catch { }
     }
   };
   current.on("error", (error) => {
@@ -1070,13 +1127,13 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
       bindAttempts++;
       const delay = bindAttempts < 20 ? 300 : 1000;
       const retry = setTimeout(() => {
-        if (server === current && !current.listening) { try { current.listen(port, "127.0.0.1"); } catch {} }
+        if (server === current && !current.listening) { try { current.listen(port, "127.0.0.1"); } catch { } }
       }, delay);
       retry.unref?.();
       return;
     }
     if (error) {
-      try { console.error("[armor] service:", error.message); } catch {}
+      try { console.error("[armor] service:", error.message); } catch { }
     }
   });
   if (previous && previous !== current) {
@@ -1085,11 +1142,11 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
       let kicked = false;
       const kick = () => { if (kicked) return; kicked = true; listen(); };
       try { previous.close(kick); } catch { kick(); }
-      try { previous.closeIdleConnections?.(); } catch {}
+      try { previous.closeIdleConnections?.(); } catch { }
       startTimer = setTimeout(kick, 120);
       startTimer.unref?.();
     } else {
-      try { previous.close(() => {}); } catch {}
+      try { previous.close(() => { }); } catch { }
       listen();
     }
   } else {

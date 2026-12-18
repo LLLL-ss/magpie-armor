@@ -1762,6 +1762,11 @@
           <section class="surface surface-pad" id="perfAlertsSurface" hidden>
             <h2>告警</h2>
             <ul class="perf-alerts" id="perfAlerts"></ul>
+           </section>
+          <section class="surface surface-pad" id="perfTuningSurface" hidden>
+            <h2>调优建议</h2>
+            <p class="section-note">按本机性能数据与回归阈值生成，不改配置，只提示下一步。</p>
+            <ul class="perf-alerts" id="perfTuning"></ul>
           </section>
           <section class="surface surface-pad">
             <h2>按模型统计</h2>
@@ -2333,6 +2338,16 @@
       const item = create('li', '', alert.message);
       item.dataset.level = alert.level;
       alertList.appendChild(item);
+    }
+
+    const suggestions = data?.tuning?.suggestions ?? [];
+    $('perfTuningSurface').hidden = !suggestions.length;
+    const tuningList = $('perfTuning');
+    clear(tuningList);
+    for (const suggestion of suggestions) {
+      const item = create('li', '', suggestion.message);
+      item.dataset.level = suggestion.level;
+      tuningList.appendChild(item);
     }
 
     renderPerfTable($('perfModels'), ['模型', '请求', '空回复', '截断', '首字 P50 / P95', '缓存命中', '重试', '输入 / 缓存 / 输出 Token'],
