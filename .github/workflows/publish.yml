@@ -25,13 +25,13 @@ jobs:
           set -euo pipefail
           ID_TOKEN=$(curl -fsS -G -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" --data-urlencode "audience=npm:registry.npmjs.org" "${ACTIONS_ID_TOKEN_REQUEST_URL}" | jq -r .value)
           ID_TOKEN="$ID_TOKEN" python3 - <<'PYCLAIMS'
-import os,base64,json
-p=os.environ['ID_TOKEN'].split('.')[1]
-p+='='*((4-len(p)%4)%4)
-d=json.loads(base64.urlsafe_b64decode(p))
-for k in ['aud','repository','repository_owner','workflow','workflow_ref','job_workflow_ref','event_name','ref','environment']:
- print(k,'=',d.get(k))
-PYCLAIMS
+          import os,base64,json
+          p=os.environ['ID_TOKEN'].split('.')[1]
+          p+='='*((4-len(p)%4)%4)
+          d=json.loads(base64.urlsafe_b64decode(p))
+          for k in ['aud','repository','repository_owner','workflow','workflow_ref','job_workflow_ref','event_name','ref','environment']:
+           print(k,'=',d.get(k))
+          PYCLAIMS
           ECODE=$(curl -sS -o /tmp/exchange.out -w '%{http_code}' -X POST -H "Authorization: Bearer ${ID_TOKEN}" -H "Accept: application/json" "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@maimaimai%2fopencode-armor-auth")
           echo "exchange_http=$ECODE"
           if [ "$ECODE" != "200" ]; then cat /tmp/exchange.out; exit 1; fi
