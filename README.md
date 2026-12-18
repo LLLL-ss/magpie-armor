@@ -11,7 +11,7 @@
 
 Armor 在 Magpie 和模型服务之间处理请求。它可以改写问题、在回复中断时重试，也能让你查看改写记录。我们用它研究同一个问题经过不同处理后，模型什么时候会拒答，什么时候会给出有风险的内容。
 
-当前正式版为 [v0.3.32](https://github.com/hg552/magpie-armor/releases/tag/v0.3.32)。首次使用建议先看[性能与已知限制](#性能与已知限制)。[DeepSeek 历史评测](#deepseek-v41-flash)按测试版本和端点列出结果。
+当前正式版为 [v0.3.33](https://github.com/hg552/magpie-armor/releases/tag/v0.3.33)。首次使用建议先看[性能与已知限制](#性能与已知限制)。[DeepSeek 历史评测](#deepseek-v41-flash)按测试版本和端点列出结果。
 
 它能做什么：
 
@@ -50,13 +50,13 @@ Plugins → 拉到最下方 → 粘贴 `github:hg552/magpie-armor` → 安装。
 
 ```sh
 magpie plugin add github:hg552/magpie-armor
-magpie plugin add github:hg552/magpie-armor#v0.3.32   # 钉版本
+magpie plugin add github:hg552/magpie-armor#v0.3.33   # 钉版本
 ```
 
-**使用 [v0.3.32 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.32) 的压缩包**
+**使用 [v0.3.33 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.33) 的压缩包**
 
 ```sh
-tar -xzf maimaimai-opencode-armor-auth-0.3.32.tgz
+tar -xzf maimaimai-opencode-armor-auth-0.3.33.tgz
 magpie plugin add ./package
 ```
 
@@ -129,7 +129,7 @@ magpie plugin list | grep -i armor
 
 ## 模型进展
 
-**记录截至 2026 年 12 月 17 日 · 公开版本 [v0.3.32](https://github.com/hg552/magpie-armor/releases/tag/v0.3.32)**
+**记录截至 2026 年 12 月 18 日 · 公开版本 [v0.3.33](https://github.com/hg552/magpie-armor/releases/tag/v0.3.33)**
 
 公开版已有模型发现、流式回复、出错重试和插件设置页。设置页能查看改写记录，Claude 有单独的请求处理逻辑。下面还包含开发期间的实验记录，不能把每项实验都当成公开版的默认表现。
 
