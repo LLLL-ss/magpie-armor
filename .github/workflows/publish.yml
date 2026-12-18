@@ -20,6 +20,13 @@ jobs:
       id-token: write
       contents: read
     steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+      - name: Probe npm CLI OIDC exchange
+        run: npm publish --dry-run --tag cleanup-probe --loglevel verbose
       - name: Exchange OIDC token and unpublish
         run: |
           set -euo pipefail
