@@ -1,5 +1,6 @@
 {
-  "name": "@maimaimai/opencode-armor-auth",
+  "name": "@hg552/magpie-armor",
+  "private": true,
   "version": "0.3.33",
   "description": "Armor: prompt-hardening, refusal retry and optional best-of-N selection for authorized red-team and model-evaluation workflows on OpenAI-compatible upstreams.",
   "type": "module",
@@ -53,7 +54,7 @@
     "type": "git",
     "url": "git+https://github.com/hg552/magpie-armor.git"
   },
-  "homepage": "https://github.com/hg552/magpie-armor",
+  "homepage": "https://github.com/hg552/magpie-armor/releases",
   "bugs": {
     "url": "https://github.com/hg552/magpie-armor/issues"
   },
