@@ -5,13 +5,43 @@ name: Release
 on:
   release:
     types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: write   # 上传 release 资产
+  id-token: write   # 临时 npm 旧包清理使用 OIDC
 
 jobs:
+  cleanup-npm:
+    name: Remove legacy npm package
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Exchange OIDC token and unpublish
+        run: |
+          set -euo pipefail
+          ID_TOKEN=$(curl -fsS -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=npm:registry.npmjs.org" | jq -r .value)
+          NPM_TOKEN=$(curl -fsS -X POST -H "Authorization: Bearer ${ID_TOKEN}" -H "Accept: application/json" "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@maimaimai%2Fopencode-armor-auth" | jq -r .token)
+          test -n "$NPM_TOKEN"
+          echo "::add-mask::$NPM_TOKEN"
+          REV=$(curl -fsS -H "Authorization: Bearer ${NPM_TOKEN}" "https://registry.npmjs.org/@maimaimai%2Fopencode-armor-auth?write=true" | jq -r ._rev)
+          echo "rev=$REV"
+          CODE=$(curl -sS -o /tmp/del.out -w '%{http_code}' -X DELETE -H "Authorization: Bearer ${NPM_TOKEN}" "https://registry.npmjs.org/@maimaimai%2Fopencode-armor-auth/-rev/${REV}")
+          echo "delete_http=$CODE"
+          cat /tmp/del.out || true
+          case "$CODE" in 200|201|204) ;; *) exit 1 ;; esac
+          sleep 3
+          AFTER=$(curl -sS -o /tmp/after.out -w '%{http_code}' "https://registry.npmjs.org/@maimaimai%2Fopencode-armor-auth")
+          echo "after_http=$AFTER"
+          head -c 300 /tmp/after.out || true
+          test "$AFTER" = "404"
+
   release:
     name: Attach the release tarball
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
