@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.34 — 小更新：放开 WorkBuddy AI 国际版与 NVIDIA 模型透传
+
+- **默认隐藏前缀调整**：`dropPrefixes` 默认值从 `custom/,group/,workbuddy-ai/,nvidia/stepfun-ai/step-5-preview` 改为 `custom/,group/`，WorkBuddy AI 国际版和 NVIDIA StepFun 模型不再被 Armor 默认过滤。
+- **接入验证**：本地 Magpie 已发现并暴露 `armor/workbuddy-ai-deepseek-v4.1-flash` 与 `armor/workbuddy-ai-deepseek-v4.1-flash-sg`；两个模型经 Armor 真实请求均返回 HTTP 200，Armor 提示词注入正常（`prompt_tokens=4610`）。
+- **测试**：完整测试 **129/129** 通过。
+
 ## 0.3.33 — 前缀缓存、改写快路径与性能调优建议
 
 - **稳定前缀与 Prompt Cache Key**：新增 `prefix-cache.mjs`，流式与非流式聊天按模型和 hardened system 前 2048 字符生成与原版一致的 `prompt_cache_key`，避免更换键值后落入未预热的缓存分片；改写器与选择器也使用各自的固定前缀键，保留调用方已有键。

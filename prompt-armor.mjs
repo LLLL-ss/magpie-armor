@@ -70,7 +70,7 @@ let url = "";
 function setURL(value) { url = String(value || ""); }
 let MIN_COMPLETION = Number(process.env.ARMOR_MIN_COMPLETION || 200);
 function setMinCompletion(value) { MIN_COMPLETION = Math.max(0, Number(value) || 0); }
-const DROP = (process.env.ARMOR_DROP_PREFIXES || "custom/,group/,workbuddy-ai/,nvidia/stepfun-ai/step-5-preview").split(",").map((x) => x.trim()).filter(Boolean);
+const DROP = (process.env.ARMOR_DROP_PREFIXES || "custom/,group/").split(",").map((x) => x.trim()).filter(Boolean);
 function isDroppedModel(id) {
   const s = String(id || "");
   return DROP.some((p) => (p.endsWith("/") ? s.startsWith(p) : s === p));
