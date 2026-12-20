@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- 普通流和 Best-of-N 共用 SSE 注释心跳，避免零宽字符在纯工具调用前产生空白消息。保留 `ARMOR_STREAM_HEARTBEAT_MS`，移除 `ARMOR_STREAM_TEXT_HEARTBEAT`。仅按模型事件计时的客户端仍需等待真实输出。
+
 ## 0.3.34 — 小更新：放开 WorkBuddy AI 国际版与 NVIDIA 模型透传
 
 - **默认隐藏前缀调整**：`dropPrefixes` 默认值从 `custom/,group/,workbuddy-ai/,nvidia/stepfun-ai/step-5-preview` 改为 `custom/,group/`，WorkBuddy AI 国际版和 NVIDIA StepFun 模型不再被 Armor 默认过滤。
