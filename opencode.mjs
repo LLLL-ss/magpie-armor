@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { startArmorService } from "./service.mjs";
+import { DEFAULT_GATEWAY_URL, gatewayURLFromFile, resolveGatewayURL } from "./gateway-url.mjs";
 
 import {
   HASH, TOOLS, DROP, PIN, textOf, prefillOf, setStreamPrefill,
@@ -27,7 +28,6 @@ import {
 const PROVIDER = "armor";
 const REVERSE_ALIAS = "gpt-6.3-reverse";
 const REVERSE_UPSTREAM = "codex/gpt-6.3-astra";
-const DEFAULT_BASE_URL = "http://127.0.0.1:3425/v1";
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 const PAGE_HOME = String(process.env.ARMOR_REWRITE_HOME || join(process.env.HOME || tmpdir(), ".local/share/magpie-armor"));
@@ -41,6 +41,7 @@ startArmorService({
   providerId: "armor",
   defaultRewriterModel: "armor/opencode-go-deepseek-v4.1-flash",
   hooks: SERVICE_HOOKS,
+  gatewayURL: resolveGatewayURL(),
 });
 
 
@@ -1257,11 +1258,8 @@ export default async function ArmorPlugin(_input, options = {}) {
     const bare = raw.startsWith(`${providerId}/`) ? raw.slice(providerId.length + 1) : raw;
     return modelMap.get(raw) ?? modelMap.get(bare) ?? null;
   };
-  const fallbackURL = env.ARMOR_UPSTREAM_HOST || env.ARMOR_UPSTREAM_PORT
-    ? `http://${env.ARMOR_UPSTREAM_HOST || "127.0.0.1"}:${env.ARMOR_UPSTREAM_PORT || "3425"}/v1`
-    : DEFAULT_BASE_URL;
-  const configuredURL = resolveBaseURL(options.baseURL ?? env.ARMOR_UPSTREAM_URL ?? fallbackURL);
-  const localOrigin = new URL(DEFAULT_BASE_URL).origin;
+  const configuredURL = resolveBaseURL(options.baseURL ?? resolveGatewayURL({ home: env.HOME, env }));
+  const localOrigin = new URL(gatewayURLFromFile(env.HOME) || DEFAULT_GATEWAY_URL).origin;
   const preconnect = options.preconnect ?? (env.ARMOR_PRECONNECT === undefined
     ? configuredURL.origin === localOrigin : env.ARMOR_PRECONNECT === "1");
   const promptCacheKey = options.promptCacheKey ?? (env.ARMOR_PROMPT_CACHE_KEY === undefined
@@ -1423,6 +1421,7 @@ export default async function ArmorPlugin(_input, options = {}) {
     fallbackModels: Object.keys(explicitModels),
     defaultRewriterModel: "armor/opencode-go-deepseek-v4.1-flash",
     hooks: SERVICE_HOOKS,
+    gatewayURL: configuredURL.href,
   });
   const REWRITER_OFF = join(REWRITER_HOME, "rewriter.off");
   const REWRITER_ENV_ON = env.ARMOR_REWRITE !== "0";
@@ -1599,7 +1598,7 @@ export default async function ArmorPlugin(_input, options = {}) {
       return { text: cacheEntry.rewritten, cacheHit: true, entry: rewriteEntryFor(text, cacheEntry.rewritten, targetModel, true) };
     }
     const rewriteStarted = performance.now();
-    const base = String(target.base || configuredURL || "http://127.0.0.1:3425/v1").replace(/\/+$/, "");
+    const base = String(target.base || configuredURL || DEFAULT_GATEWAY_URL).replace(/\/+$/, "");
     // 改写请求经过 Magpie 网关时不能再带 armor/ 前缀，否则网关会把它重新路由回本插件，
     // 拒答时会形成「改写请求再被改写」的递归并耗到超时。
     const configuredModel = cfgRewriterModel();

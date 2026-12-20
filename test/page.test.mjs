@@ -14,7 +14,7 @@ async function page(t, catalog) {
     assert.equal(url, 'http://127.0.0.1:3425/v1/models');
     return catalog();
   });
-  const server = startArmorService({ home, port: 0, providerId: 'armor' });
+  const server = startArmorService({ home, port: 0, providerId: 'armor', gatewayURL: 'http://127.0.0.1:3425/v1' });
   server.ref();
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));

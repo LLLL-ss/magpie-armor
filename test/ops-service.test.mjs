@@ -15,7 +15,7 @@ async function service(t) {
     if (String(url) !== 'http://127.0.0.1:3425/v1/models') throw new Error('unexpected upstream fetch: ' + url);
     return Response.json({ data: [] });
   });
-  const server = startArmorService({ home, port: 0, providerId: 'armor' });
+  const server = startArmorService({ home, port: 0, providerId: 'armor', gatewayURL: 'http://127.0.0.1:3425/v1' });
   server.ref();
   t.after(async () => {
     await new Promise((resolve) => server.close(resolve));

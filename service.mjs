@@ -4,6 +4,7 @@ import http from "node:http";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, openSync, writeSync, fsyncSync, closeSync, renameSync, unlinkSync } from "node:fs";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { join } from "node:path";
+import { normalizeGatewayURL, resolveGatewayURL } from "./gateway-url.mjs";
 import { redactSecrets, dayKey, timeMs } from "./privacy.mjs";
 
 const PACKAGE_VERSION = (() => {
@@ -80,15 +81,18 @@ export function writeJsonAtomic(file, value) {
 let server = null;
 let activeSpec = "";
 let activeHome = "";
+let activeGatewayURL = "";
 
 // 同一次插件生命周期里，模块加载（默认目录）与插件初始化（rewriter.home / servicePort）会各调用一次。
-// 参数相同直接复用；目录或端口不同就把旧服务换掉，否则页面会一直读旧目录或旧端口。
-export function startArmorService({ home, port, providerId = "", fallbackModels = [], defaultRewriterModel = "armor/opencode-go-deepseek-v4.1-flash", hooks = null }) {
+// 目录和端口相同直接复用并更新网关地址；目录或端口不同则换掉旧服务，否则页面会一直读旧目录或旧端口。
+export function startArmorService({ home, port, providerId = "", fallbackModels = [], defaultRewriterModel = "armor/opencode-go-deepseek-v4.1-flash", hooks = null, gatewayURL = "" }) {
+  const resolvedGatewayURL = normalizeGatewayURL(gatewayURL || resolveGatewayURL({ home: process.env.HOME, env: process.env }));
   const serviceSpec = `${home}\u0000${port}`;
   if (server && server.listening) {
     const reuses = activeHome === home && (activeSpec === serviceSpec || server.address()?.port === port);
     if (reuses) {
       activeSpec = serviceSpec;
+      activeGatewayURL = resolvedGatewayURL;
       return server;
     }
   }
@@ -96,6 +100,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   server = null;
   activeSpec = "";
   activeHome = "";
+  activeGatewayURL = "";
   try { mkdirSync(home, { recursive: true }); } catch { }
   // Magpie 把插件页放在 sandbox="allow-scripts" 的 iframe 里，页面来源是字符串 "null"。
   // 只凭来源放行 null，任意网页的沙箱 iframe 都能读到改写记录；所以页面接口要带令牌：
@@ -217,7 +222,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   }
   async function loadModels() {
     try {
-      const res = await fetch("http://127.0.0.1:3425/v1/models", { signal: AbortSignal.timeout(5000) });
+      const res = await fetch(`${activeGatewayURL || resolvedGatewayURL}/models`, { signal: AbortSignal.timeout(5000) });
       if (!res.ok) throw new Error(`catalog HTTP ${res.status}`);
       const data = await res.json();
       if (!Array.isArray(data?.data)) throw new Error("invalid catalog");
@@ -455,7 +460,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     const timeout = Math.max(deadline, Math.min(700, Number(body.timeout) || deadline + 30));
     const limit = Math.max(0, Math.floor(Number(body.limit) || 0));
     const tasks = limit > 0 ? suite.tasks.slice(0, limit) : suite.tasks;
-    const baseURL = String(body.baseURL || process.env.ARMOR_LAB_BASE || "http://127.0.0.1:3425/v1");
+    const baseURL = String(body.baseURL || process.env.ARMOR_LAB_BASE || activeGatewayURL || resolvedGatewayURL);
     const key = String(body.key || process.env.ARMOR_LAB_KEY || "armor-local");
     const id = `run-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
     const job = {
@@ -1105,8 +1110,9 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   server = current;
   activeSpec = serviceSpec;
   activeHome = home;
+  activeGatewayURL = resolvedGatewayURL;
   current.on("close", () => {
-    if (server === current) { server = null; activeSpec = ""; activeHome = ""; }
+    if (server === current) { server = null; activeSpec = ""; activeHome = ""; activeGatewayURL = ""; }
   });
   // 升级插件时新旧宿主会短暂同时占着端口。旧宿主退出后要自己接上：
   // 否则页面会一直连不上，而 EADDRINUSE 原本是静默的，只能靠手动开关插件恢复。

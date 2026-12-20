@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.35 — SSE 注释心跳与自定义网关端口支持
 
-- 普通流和 Best-of-N 共用 SSE 注释心跳，避免零宽字符在纯工具调用前产生空白消息。保留 `ARMOR_STREAM_HEARTBEAT_MS`，移除 `ARMOR_STREAM_TEXT_HEARTBEAT`。仅按模型事件计时的客户端仍需等待真实输出。
+- **SSE 注释心跳（PR #9）**：普通流和 Best-of-N 共用 SSE 注释 `: keepalive`，不再把 U+200B 写进 `content` 和 `reasoning_content`，避免纯工具调用前产生空白正文/思考块；读取端已有积压时跳过心跳，开始转发、结束、取消或中止时停止计时器。保留 `ARMOR_STREAM_HEARTBEAT_MS`，移除 `ARMOR_STREAM_TEXT_HEARTBEAT`。仅按模型事件计时的客户端可能继续等待真实输出。
+- **自定义网关端口（Issue #10）**：新增 `gateway-url.mjs`，插件与页面服务默认读取 `~/.config/magpie/gateway.json` 的 `addr`（支持 `127.0.0.1:port`、`[::]:port`、`0.0.0.0:port`），缺失时回退 `http://127.0.0.1:3425/v1`；显式 `baseURL` / `ARMOR_UPSTREAM_URL` / `ARMOR_UPSTREAM_HOST` / `ARMOR_UPSTREAM_PORT` 仍优先。页面模型目录、Lab 默认地址和改写兜底地址统一使用解析后的网关地址。
+- **测试**：新增自定义网关端口解析、页面服务目录发现与插件模型发现回归测试；完整测试 **133/133** 通过。
 
 ## 0.3.34 — 小更新：放开 WorkBuddy AI 国际版与 NVIDIA 模型透传
 
