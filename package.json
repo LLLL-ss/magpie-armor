@@ -1,7 +1,7 @@
 {
   "name": "@hg552/magpie-armor",
   "private": true,
-  "version": "0.3.36",
+  "version": "0.3.37",
   "description": "Armor: prompt-hardening, refusal retry and optional best-of-N selection for authorized red-team and model-evaluation workflows on OpenAI-compatible upstreams.",
   "type": "module",
   "main": "./opencode.mjs",
@@ -76,7 +76,7 @@
       "file": "page/index.html",
       "icon": "icon.svg",
       "service": {
-        "port": 3430,
+        "port": 3438,
         "option": "servicePort"
       }
     }

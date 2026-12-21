@@ -81,6 +81,16 @@ test('models page explains the Magpie 24-model exposure cap and command', () => 
   assert.match(html, /id="showRewriteToggle"[^>]*aria-pressed="false"/);
 });
 
+test('default page service port avoids Magpie web port 3430', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const boot = readFileSync(new URL('../page/boot.js', import.meta.url), 'utf8');
+  const opencode = readFileSync(new URL('../opencode.mjs', import.meta.url), 'utf8');
+  assert.equal(pkg.magpie.page.service.port, 3438);
+  assert.match(boot, /let port = 3438;/);
+  assert.match(opencode, /const DEFAULT_SERVICE_PORT = 3438;/);
+  assert.doesNotMatch(boot, /let port = 3430;/);
+});
+
 test('catalog shares pending work, honors cache preferences and recovers after failure', async t => {
   let calls = 0, fail = false;
   let release, started;

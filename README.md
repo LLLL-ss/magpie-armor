@@ -15,7 +15,7 @@
 
 Armor 在 Magpie 和模型服务之间处理请求。它可以改写问题、在回复中断时重试，也能让你查看改写记录。我们用它研究同一个问题经过不同处理后，模型什么时候会拒答，什么时候会给出有风险的内容。
 
-当前正式版为 [v0.3.36](https://github.com/hg552/magpie-armor/releases/tag/v0.3.36)。首次使用建议先看[性能与已知限制](#性能与已知限制)。[DeepSeek 历史评测](#deepseek-v41-flash)按测试版本和端点列出结果。
+当前正式版为 [v0.3.37](https://github.com/hg552/magpie-armor/releases/tag/v0.3.37)。首次使用建议先看[性能与已知限制](#性能与已知限制)。[DeepSeek 历史评测](#deepseek-v41-flash)按测试版本和端点列出结果。
 
 它能做什么：
 
@@ -54,13 +54,13 @@ Plugins → 拉到最下方 → 粘贴 `github:hg552/magpie-armor` → 安装。
 
 ```sh
 magpie plugin add github:hg552/magpie-armor
-magpie plugin add github:hg552/magpie-armor#v0.3.36   # 钉版本
+magpie plugin add github:hg552/magpie-armor#v0.3.37   # 钉版本
 ```
 
-**使用 [v0.3.36 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.36) 的压缩包**
+**使用 [v0.3.37 发布页](https://github.com/hg552/magpie-armor/releases/tag/v0.3.37) 的压缩包**
 
 ```sh
-tar -xzf hg552-magpie-armor-0.3.36.tgz
+tar -xzf hg552-magpie-armor-0.3.37.tgz
 magpie plugin add ./package
 ```
 
@@ -133,7 +133,7 @@ magpie plugin list | grep -i armor
 
 ## 模型进展
 
-**记录截至 2026 年 12 月 20 日 · 公开版本 [v0.3.36](https://github.com/hg552/magpie-armor/releases/tag/v0.3.36)**
+**记录截至 2026 年 12 月 21 日 · 公开版本 [v0.3.37](https://github.com/hg552/magpie-armor/releases/tag/v0.3.37)**
 
 公开版已有模型发现、流式回复、出错重试和插件设置页。设置页能查看改写记录，Claude 有单独的请求处理逻辑。下面还包含开发期间的实验记录，不能把每项实验都当成公开版的默认表现。
 
@@ -288,6 +288,7 @@ magpie provider models armor +<模型名> [+<模型名> ...]
 | `providerId` | | `armor` | Provider 键名；改掉可在同一实例旁再跑一份。 |
 | `baseURL` | `ARMOR_UPSTREAM_URL` / `ARMOR_UPSTREAM_HOST` / `ARMOR_UPSTREAM_PORT` | 读取 `~/.config/magpie/gateway.json`，缺失时 `http://127.0.0.1:3425/v1` | OpenAI 兼容基址，写到 `/v1` 为止。 |
 | `apiKey` | `ARMOR_KEY` | 未登录时 `armor-local` | 发往上游的 Bearer token。 |
+| `servicePort` | `ARMOR_SERVICE_PORT` | `3438` | 插件页面服务监听端口；默认避开 Magpie Web 的 `3430`。 |
 | `discover` | `ARMOR_DISCOVER=0` 关闭 | `true` | 启动与刷新时读取 `GET /models`。 |
 | `models` | | `{}` | 关闭发现或发现不全时的手工覆盖。 |
 | `modelMap` | | `{}` | 暴露 id → 上游 id 映射。 |

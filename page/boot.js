@@ -1,6 +1,6 @@
-// 带路页：整页跳到本机 3430 的 Armor 服务（页面 CSP 是 connect-src 'none'，不能 fetch 探测，只能整页跳）。
+// 带路页：整页跳到本机 3438 的 Armor 服务（页面 CSP 是 connect-src 'none'，不能 fetch 探测，只能整页跳）。
 (async () => {
-  let port = 3430;
+  let port = 3438;
   let service = "";
   let theme = null;
   try { theme = await window.magpie?.ready; } catch {}

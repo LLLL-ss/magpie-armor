@@ -107,7 +107,7 @@ test("writeJsonAtomic writes valid JSON, replaces atomically and leaves no temp 
 // ---- 页面服务：来源限制与写入失败 ----
 //
 // 页面服务是模块级单例：同一个进程里第二次 startArmorService 会直接返回已在监听的那个。
-// 测试文件并行跑时，别的进程可能已经占了 3430，本进程里的模块级服务就绑定失败，
+// 测试文件并行跑时，别的进程可能已经占了 3438，本进程里的模块级服务就绑定失败，
 // 于是「请求另一个端口」到底拿到哪个服务取决于时序。所以这两条都在独立子进程里跑。
 
 const SERVICE_URL = new URL("../service.mjs", import.meta.url).href;

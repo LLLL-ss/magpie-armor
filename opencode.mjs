@@ -29,6 +29,7 @@ const PROVIDER = "armor";
 const REVERSE_ALIAS = "gpt-6.3-reverse";
 const REVERSE_UPSTREAM = "codex/gpt-6.3-astra";
 const MAX_TIMER_MS = 2 ** 31 - 1;
+const DEFAULT_SERVICE_PORT = 3438;
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 const PAGE_HOME = String(process.env.ARMOR_REWRITE_HOME || join(process.env.HOME || tmpdir(), ".local/share/magpie-armor"));
 // 页面服务的"清空"要连改写器内存里的缓存一起清掉；模块级启动早于插件初始化，
@@ -37,7 +38,7 @@ const SERVICE_HOOKS = { clearRewrites: null };
 // 页面服务随模块加载启动：不依赖 provider 先被请求，打开页面即可用。
 startArmorService({
   home: PAGE_HOME,
-  port: Number(process.env.ARMOR_SERVICE_PORT || 3430),
+  port: Number(process.env.ARMOR_SERVICE_PORT || DEFAULT_SERVICE_PORT),
   providerId: "armor",
   defaultRewriterModel: "armor/opencode-go-deepseek-v4.1-flash",
   hooks: SERVICE_HOOKS,
@@ -1490,7 +1491,7 @@ export default async function ArmorPlugin(_input, options = {}) {
   }
   startArmorService({
     home: REWRITER_HOME,
-    port: integerOption(options.servicePort ?? (env.ARMOR_SERVICE_PORT || 3430), "servicePort", 1, 65535),
+    port: integerOption(options.servicePort ?? (env.ARMOR_SERVICE_PORT || DEFAULT_SERVICE_PORT), "servicePort", 1, 65535),
     providerId,
     fallbackModels: Object.keys(explicitModels),
     defaultRewriterModel: "armor/opencode-go-deepseek-v4.1-flash",

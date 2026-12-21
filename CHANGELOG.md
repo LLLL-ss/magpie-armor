@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.37 — 页面服务默认端口避开 3430
+
+- **默认端口调整**：Armor 页面服务默认端口从 `3430` 改为 `3438`，避开 Magpie Web / `magpie daemon web` 的 `127.0.0.1:3430`；`package.json`、`opencode.mjs`、`page/boot.js` 和文档同步更新。仍可通过 `servicePort` 或 `ARMOR_SERVICE_PORT` 覆盖。
+- **测试**：新增默认端口一致性回归测试；完整测试 146/146 通过。
+
 ## 0.3.36 — GPT-6.3 持久模式与运行时提醒修复
 
 - **持久模式（持续模式）**：GPT-6.3 Astra 及之后的 Astra 模型自动暴露 `persistent` 档位，并改用 Responses API 转发；保留 `reasoning.effort`（`disabled` / `persistent`）、`reasoning.experimental.persistent`、`background`、`clock` 工具等字段，同时继续应用提示词装甲、泄露拦截、模型映射和输出预算地板。可通过 `persistent: false` 或 `ARMOR_PERSISTENT=0` 关闭。
