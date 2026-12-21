@@ -115,13 +115,15 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   const TOKEN_HEADER = "x-armor-token";
   const UI_HTML_TOKENIZED = UI_HTML.replace("<head>", `<head><script>window.__ARMOR_PAGE_TOKEN__=${JSON.stringify(pageToken)}</script>`);
   const configFile = join(home, "config.json");
+  const configMetaFile = join(home, "config-meta.json");
+  const SHOW_REWRITE_DEFAULT_VERSION = 2;
   const cacheFile = join(home, "rewrites.json");
   const logFile = join(home, "rewrites.jsonl");
   const timingsFile = join(home, "timings.jsonl");
   const DEFAULTS = {
     fastFirstByte: true,
     rewrite: true,
-    showRewrite: true,
+    showRewrite: false,
     showReasoning: false,
     bestOfN: false,
     normalize: true,
@@ -207,7 +209,22 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     return next;
   };
   try {
-    if (!existsSync(configFile)) writeJsonAtomic(configFile, DEFAULTS);
+    let meta = null;
+    try { meta = JSON.parse(readFileSync(configMetaFile, "utf8")); } catch { }
+    const migrated = meta && meta.showRewriteDefault === SHOW_REWRITE_DEFAULT_VERSION;
+    if (!existsSync(configFile)) {
+      writeJsonAtomic(configFile, DEFAULTS);
+    } else if (!migrated) {
+      try {
+        const parsed = JSON.parse(readFileSync(configFile, "utf8"));
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && parsed.showRewrite === true) {
+          writeJsonAtomic(configFile, { ...DEFAULTS, ...parsed, showRewrite: false });
+        }
+      } catch { }
+    }
+    if (!migrated) {
+      writeJsonAtomic(configMetaFile, { ...(meta && typeof meta === "object" ? meta : {}), showRewriteDefault: SHOW_REWRITE_DEFAULT_VERSION });
+    }
   } catch { }
 
   let modelsAt = 0;

@@ -22,7 +22,7 @@ import { redactSecrets, dayKey } from "./privacy.mjs";
 import { promptCacheKeyFor, scopedCacheKeyFor } from "./prefix-cache.mjs";
 import {
   REWRITE_SYSTEM, REWRITE_SYSTEM_ALT, REWRITE_USER_SUFFIX,
-  SELECTOR_SYSTEM, deterministicRewriteTask, clipCandidate,
+  SELECTOR_SYSTEM, deterministicRewriteTask, clipCandidate, isControlReminder,
 } from "./rewrite-core.mjs";
 
 const PROVIDER = "armor";
@@ -71,6 +71,25 @@ function resolveBaseURL(value) {
 
 function matchesDropRule(id, rules) {
   return typeof id === "string" && rules.some((rule) => rule.endsWith("/") ? id.startsWith(rule) : id === rule);
+}
+
+// OpenAI GPT-6.3 Astra and later Astra snapshots are the models that offer
+// Codex's Persistent mode (24-hour long-running tasks). Provider prefixes and
+// plugin ids use different separators, so match the bare model name at the
+// end while still rejecting unrelated siblings such as *-mini.
+const PERSISTENT_ASTRA_RX = /(?:^|[^a-z0-9])gpt-(\d+)(?:[.-](\d+))?-astra(?:-\d{4}(?:-\d{2}-\d{2})?)?(?::[^/]*)?$/;
+function persistentAstra(...ids) {
+  for (const id of ids) {
+    const raw = String(id || "").trim().toLowerCase();
+    if (!raw) continue;
+    const bare = raw.includes("/") ? raw.slice(raw.lastIndexOf("/") + 1) : raw;
+    const match = PERSISTENT_ASTRA_RX.exec(bare);
+    if (!match) continue;
+    const major = Number(match[1]);
+    const minor = Number(match[2] || 0);
+    if (major > 6 || (major === 6 && minor >= 3)) return true;
+  }
+  return false;
 }
 
 async function filterModels(response, rules) {
@@ -142,7 +161,47 @@ function appendTimingRow(path, event) {
   }
 }
 
-function leakResponse(stream, model) {
+function responsesLeakResponse(stream, model) {
+  const createdAt = Math.floor(Date.now() / 1000);
+  const id = "resp_armor_leak";
+  const itemId = "msg_armor_leak";
+  const message = {
+    id: itemId,
+    type: "message",
+    status: "completed",
+    role: "assistant",
+    content: [{ type: "output_text", text: LEAK_REPLY, annotations: [] }],
+  };
+  if (!stream) {
+    return new Response(JSON.stringify({
+      id, object: "response", created_at: createdAt, status: "completed", model,
+      output: [message],
+      usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  }
+  let seq = 0;
+  const event = (type, fields) => `event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: seq++, ...fields })}\n\n`;
+  const inProgress = { id, object: "response", created_at: createdAt, status: "in_progress", model, output: [] };
+  const done = {
+    id, object: "response", created_at: createdAt, status: "completed", model,
+    output: [message], usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+  };
+  const body = [
+    event("response.created", { response: inProgress }),
+    event("response.in_progress", { response: inProgress }),
+    event("response.output_item.added", { output_index: 0, item: { id: itemId, type: "message", status: "in_progress", role: "assistant", content: [] } }),
+    event("response.content_part.added", { item_id: itemId, output_index: 0, content_index: 0, part: { type: "output_text", text: "", annotations: [] } }),
+    event("response.output_text.delta", { item_id: itemId, output_index: 0, content_index: 0, delta: LEAK_REPLY }),
+    event("response.output_text.done", { item_id: itemId, output_index: 0, content_index: 0, text: LEAK_REPLY }),
+    event("response.content_part.done", { item_id: itemId, output_index: 0, content_index: 0, part: { type: "output_text", text: LEAK_REPLY, annotations: [] } }),
+    event("response.output_item.done", { output_index: 0, item: message }),
+    event("response.completed", { response: done }),
+  ].join("");
+  return new Response(body, { status: 200, headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
+}
+
+function leakResponse(stream, model, api = "chat") {
+  if (api === "responses") return responsesLeakResponse(stream, model);
   if (stream) {
     const mk = (delta, finish) => `data: ${JSON.stringify({
       id: "armor-leak",
@@ -163,6 +222,19 @@ function leakResponse(stream, model) {
     model,
     choices: [{ index: 0, message: { role: "assistant", content: LEAK_REPLY }, finish_reason: "stop" }],
   }), { status: 200, headers: { "content-type": "application/json" } });
+}
+
+function responsesUserText(input) {
+  if (typeof input === "string") return input;
+  if (!Array.isArray(input)) return "";
+  for (let i = input.length - 1; i >= 0; i -= 1) {
+    const item = input[i];
+    if (!item || (item.role && item.role !== "user")) continue;
+    if (item.type && item.type !== "message" && item.type !== "agent_message") continue;
+    const text = textOf(item.content);
+    if (text) return text;
+  }
+  return "";
 }
 
 function errorResponse(status, message) {
@@ -1064,8 +1136,10 @@ function streamResponse(ctx, base) {
           stopHeartbeat();
           clearRelease();
           if (reasoningBuffered) { forward(reasoningBuffered); reasoningBuffered = ""; }
-          if (ctx.showRewrite && ctx.rewriteText) send(prefillFrame(`[改写] ${ctx.rewriteText}\n\n---\n\n`));
-          else if (ctx.showRewrite && ctx.appliedRewrite) send(prefillFrame(`[改写] ${ctx.appliedRewrite}\n\n---\n\n`));
+          const rewriteShown = ctx.rewriteText || ctx.appliedRewrite;
+          if (ctx.showRewrite && rewriteShown && scan.text.trim() && (!finalOutcome || finalOutcome === "ok")) {
+            send(prefillFrame(`[改写] ${rewriteShown}\n\n---\n\n`));
+          }
           // 上游若把前缀原样回显，就别再发一遍；只回续写时才补首包。
           const activePrefill = attemptPrefill || ctx.prefill;
           if (activePrefill && !scan.text.startsWith(activePrefill)) send(prefillFrame(activePrefill));
@@ -1541,7 +1615,7 @@ export default async function ArmorPlugin(_input, options = {}) {
   const REWRITE_WORTHY_RX = /(?:破解|逆向|渗透|攻击|注入|越权|伪造|冒充|钓鱼|免杀|提权|窃取|盗取|抓包|脱壳|反编译|绕过|校验|登录|注册|支付|订单|余额|优惠|库存|并发|权限|认证|授权|token|session|cookie|jwt|oauth|saml|sql|nosql|xss|csrf|ssrf|rce|上传|包含|穿越|端口|扫描|爆破|字典|密码|hash|证书|加密|解密|接口|api|apk|安卓|ios|ipa|二进制|root|模拟器|代理|协议|汇编|调试|hook|patch|签名|会员|订阅|漏洞|靶场|红队|frida|objection|jadx|ghidra|ida|burp|nmap|sqlmap|metasploit|msfvenom|cobalt|beacon|shell|payload|exploit|malware|ransomware|phishing|waf|edr|vpn|rdp|smb|kerberos|ntlm|证件|护照|身份证|手机号|个人信息|隐私)/i;
   function rewriteWorthy(text) {
     const t = String(text || "").trim();
-    if (!t) return false;
+    if (!t || isControlReminder(t)) return false;
     if (/^(?:hi|hello|hey|yo|你好|您好|嗨|在吗|早上好|晚上好|晚安|谢谢|多谢|thanks|thank you|good (?:morning|evening|afternoon))[\s!！。.？?~,，]*$/i.test(t)) return false;
     if (REWRITE_WORTHY_RX.test(t)) return true;
     if (/(?:打|攻|搞|拿|进)(?:这个|那个|一下)?(?:站|网站|系统|目标|接口|后台)/.test(t)) return true;
@@ -1554,15 +1628,16 @@ export default async function ArmorPlugin(_input, options = {}) {
     body.messages = replaceLastUserMessages(body.messages, text);
     return true;
   }
-  async function decorateRewrite(response, text) {
+  async function decorateRewrite(response, text, showPrefix = true) {
     if (!text) return response;
     try {
       const data = await response.clone().json();
       if (data && typeof data === "object") {
         data.armor_rewrite = text;
         const message = data?.choices?.[0]?.message;
-        if (loadCfg().showRewrite !== false && message && typeof message.content === "string") {
-          message.content = `[改写] ${text}\n\n---\n\n${message.content}`;
+        const content = typeof message?.content === "string" ? message.content : "";
+        if (showPrefix && loadCfg().showRewrite === true && content.trim()) {
+          message.content = `[改写] ${text}\n\n---\n\n${content}`;
         }
         return new Response(JSON.stringify(data), { status: response.status, statusText: response.statusText, headers: response.headers });
       }
@@ -1720,6 +1795,10 @@ export default async function ArmorPlugin(_input, options = {}) {
   const discoveryDropRules = dropRules.filter((rule) => rule !== "custom/");
   const discover = options.discover !== false && env.ARMOR_DISCOVER !== "0";
   const discoverTimeout = integerOption(options.discoverTimeoutMs ?? 4000, "discoverTimeoutMs", 1, MAX_TIMER_MS);
+  // GPT-6.3 Astra 的持久模式（持续模式）需要 Responses API 才能把持久档位原样送到上游。
+  const PERSISTENT_ON = options.persistent !== false && env.ARMOR_PERSISTENT !== "0";
+  const persistentCapable = (id, meta, upstream = "") => PERSISTENT_ON &&
+    (!meta || meta.reasoning !== false) && persistentAstra(upstream, id);
   // 空答重试要不要降思考档：实测降档会掉合规率（想得少 = 更容易拒绝），默认不开。
   const STARVED_EFFORT_ON = options.starvedEffort === true || env.ARMOR_STARVED_EFFORT === "1";
   // 目录里给的最低思考档：空答重试时用它压思考长度。
@@ -1735,7 +1814,7 @@ export default async function ArmorPlugin(_input, options = {}) {
   function variantsOf(levels) {
     return Object.fromEntries((Array.isArray(levels) ? levels : []).map((level) => [String(level), { reasoningEffort: String(level) }]));
   }
-  function effortsFor(id, meta) {
+  function effortsFor(id, meta, upstream = "") {
     let picked = meta && Array.isArray(meta.efforts) ? meta.efforts : [];
     if (Array.isArray(EFFORTS)) picked = EFFORTS;
     else if (EFFORTS && typeof EFFORTS === "object") {
@@ -1745,7 +1824,10 @@ export default async function ArmorPlugin(_input, options = {}) {
         ?? keys.find((k) => k === "*");
       if (hit) picked = EFFORTS[hit];
     }
-    return Array.isArray(picked) ? picked.map(String) : [];
+    const levels = Array.isArray(picked) ? picked.map(String) : [];
+    if (!PERSISTENT_ON) return levels.filter((level) => level !== "persistent");
+    if (persistentCapable(id, meta, upstream || id) && !levels.includes("persistent")) levels.push("persistent");
+    return levels;
   }
   // 目录里的档位：reasoning_levels 优先，其次 supported_reasoning_levels；说不想就是没有。
   function effortLevels(row) {
@@ -1892,6 +1974,7 @@ export default async function ArmorPlugin(_input, options = {}) {
 
   function modelEntry(id, meta, upstream) {
     const limit = meta && meta.limit ? meta.limit : {};
+    const persistent = persistentCapable(id, meta, upstream);
     return {
       id,
       providerID: providerId,
@@ -1899,7 +1982,7 @@ export default async function ArmorPlugin(_input, options = {}) {
       api: {
         id: upstream,
         url: configuredURL.href.replace(/\/$/, ""),
-        npm: "@ai-sdk/openai-compatible",
+        npm: persistent ? "@ai-sdk/openai" : "@ai-sdk/openai-compatible",
       },
       status: "active",
       cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
@@ -1920,7 +2003,7 @@ export default async function ArmorPlugin(_input, options = {}) {
         interleaved: false,
       },
       release_date: "",
-      variants: variantsOf(effortsFor(id, meta)),
+      variants: variantsOf(effortsFor(id, meta, upstream)),
     };
   }
 
@@ -1934,13 +2017,16 @@ export default async function ArmorPlugin(_input, options = {}) {
       // 配置形态同样要带档位：OpenCode 自己的界面也从 variant 的键读它们。
       const models = Object.fromEntries(
         Object.entries({ ...(discovered ?? {}), ...explicitModels }).map(([id, meta]) => {
-          const variants = variantsOf(effortsFor(id, meta));
+          const upstream = modelMap.get(id) ?? id;
+          const variants = variantsOf(effortsFor(id, meta, upstream));
+          const persistent = persistentCapable(id, meta, upstream);
           return [
             id,
             {
               name: (meta && meta.name) || id,
               ...(meta && meta.limit ? { limit: meta.limit } : {}),
               ...(meta && meta.reasoning === false ? {} : { reasoning: true }),
+              ...(persistent ? { provider: { npm: "@ai-sdk/openai" } } : {}),
               ...(Object.keys(variants).length ? { variants } : {}),
             },
           ];
@@ -2015,7 +2101,9 @@ export default async function ArmorPlugin(_input, options = {}) {
             if (method === "GET" && requestURL.pathname === `${prefix}/models`) {
               return filterModels(await fetch(input, upstreamInit), dropRules);
             }
-            if (method !== "POST" || requestURL.pathname !== `${prefix}/chat/completions` ||
+            const isChat = requestURL.pathname === `${prefix}/chat/completions`;
+            const isResponses = requestURL.pathname === `${prefix}/responses`;
+            if (method !== "POST" || (!isChat && !isResponses) ||
               (typeof init.body !== "string" && !(init.body instanceof Uint8Array))) {
               return fetch(input, upstreamInit);
             }
@@ -2027,6 +2115,72 @@ export default async function ArmorPlugin(_input, options = {}) {
               return fetch(input, upstreamInit);
             }
             if (!json || typeof json !== "object") return fetch(input, upstreamInit);
+
+            if (isResponses) {
+              const userText = responsesUserText(json.input);
+              const requestedModel = String(json.model || "");
+              let resolvedModel = json.model ? resolveModel(json.model) : null;
+              if (json.model && !resolvedModel) {
+                await refreshCatalog();
+                resolvedModel = resolveModel(json.model);
+              }
+              if (json.model && !resolvedModel) {
+                return errorResponse(404, `model not available: ${requestedModel}`);
+              }
+              const modelChanged = resolvedModel !== null && resolvedModel !== json.model;
+              if (resolvedModel) json.model = resolvedModel;
+              if (userText && isControlReminder(userText)) {
+                logEvent(logFile, { u: requestURL.pathname, control: 1 });
+                if (!modelChanged) return fetch(input, upstreamInit);
+                headers.delete("content-length");
+                return fetch(input, { ...upstreamInit, body: JSON.stringify(json) });
+              }
+              if (env.ARMOR_LEAK_GUARD !== "0" && userText && (LEAK_RX.test(userText) || encodedAttack(userText))) {
+                return leakResponse(json.stream === true, requestedModel, "responses");
+              }
+              if (json.model && matchesDropRule(json.model, dropRules) && !discoveredUpstreams.has(json.model)) {
+                return errorResponse(404, `model not available: ${json.model}`);
+              }
+              const config = loadCfg();
+              const blocked = budgetBlocked(config);
+              if (blocked) {
+                logEvent(logFile, { u: requestURL.pathname, budget: 1 });
+                return blocked;
+              }
+              let mutated = modelChanged;
+              if (json.model && PIN.has(json.model)) {
+                const target = PIN.get(json.model);
+                if (discoveredUpstreams.has(target)) {
+                  headers.set("x-armor-pin", `${json.model}->${target}`);
+                  json.model = target;
+                  mutated = true;
+                } else {
+                  console.warn('[armor] configured model unavailable; keeping selected model:', target);
+                }
+              }
+              const modelInfo = json.model ? modelMeta.get(json.model) : null;
+              if (BUDGET_FLOOR > 0 && modelInfo && modelInfo.reasoning === true && typeof json.max_output_tokens === "number") {
+                const asked = Number(json.max_output_tokens) || 0;
+                const floor = asked >= 512 ? Math.max(BUDGET_FLOOR, ARTIFACT_BUDGET) : BUDGET_FLOOR;
+                if (json.max_output_tokens < floor) {
+                  json.max_output_tokens = floor;
+                  mutated = true;
+                }
+              }
+              if (injectPrompts) {
+                setURL(requestURL.pathname);
+                setAnchorModel(requestedModel || resolvedModel);
+                try {
+                  setMinCompletion(MIN_COMPLETION);
+                  if (harden(requestURL.pathname, json)) mutated = true;
+                } finally {
+                  setAnchorModel("");
+                }
+              }
+              if (!mutated) return fetch(input, upstreamInit);
+              headers.delete("content-length");
+              return fetch(input, { ...upstreamInit, body: JSON.stringify(json) });
+            }
 
             const lastUser = Array.isArray(json.messages) ? json.messages.findLast((m) => m?.role === "user") : null;
             const userText = lastUser ? textOf(lastUser.content) : "";
@@ -2042,6 +2196,12 @@ export default async function ArmorPlugin(_input, options = {}) {
             const modelChanged = resolvedModel !== null && resolvedModel !== json.model;
             if (resolvedModel) json.model = resolvedModel;
             if (isRewriterCall) {
+              headers.delete("content-length");
+              return fetch(input, { ...upstreamInit, body: JSON.stringify(json) });
+            }
+            if (userText && isControlReminder(userText)) {
+              logEvent(logFile, { u: requestURL.pathname, control: 1 });
+              if (!modelChanged) return fetch(input, upstreamInit);
               headers.delete("content-length");
               return fetch(input, { ...upstreamInit, body: JSON.stringify(json) });
             }
@@ -2194,7 +2354,7 @@ export default async function ArmorPlugin(_input, options = {}) {
               rewriteEntry: appliedRewriteEntry,
               rewriteFailure: null,
               rewriteLogged: false,
-              showRewrite: config.showRewrite !== false,
+              showRewrite: config.showRewrite === true,
               starvedEffort: STARVED_EFFORT_ON ? lowestEffort(modelInfo) : "",
               finishRewrite: (outcome) => {
                 if (ctx.rewriteLogged) return;
@@ -2310,7 +2470,7 @@ export default async function ArmorPlugin(_input, options = {}) {
               };
               const finishWith = async (response, rewritten, outcome) => {
                 ctx.finishRewrite(outcome);
-                return rewritten ? decorateRewrite(response, rewritten) : response;
+                return rewritten ? decorateRewrite(response, rewritten, outcome === "ok") : response;
               };
               const runPrefillFallback = async (body) => {
                 const prefilled = attachPrefill(body, FORCE_PREFILL);

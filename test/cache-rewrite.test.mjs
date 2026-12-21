@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { stablePrefixOf, promptCacheKeyFor, scopedCacheKeyFor } from "../prefix-cache.mjs";
 import {
   REWRITE_SYSTEM, REWRITE_SYSTEM_ALT, SELECTOR_SYSTEM,
-  deterministicRewriteTask, clipCandidate,
+  deterministicRewriteTask, clipCandidate, isControlReminder,
 } from "../rewrite-core.mjs";
 import { normalizeRequest } from "../normalize.mjs";
 
@@ -71,6 +71,14 @@ test("plugin normalization output satisfies the deterministic rewrite fast path"
   assert.match(fast, /\[确定性改写\]/);
   assert.equal(fast.includes("[归一化]"), true);
   assert.equal(fast.includes("TARGET_URL_1"), true);
+});
+
+test("control reminders are recognized and not treated as rewritable user tasks", () => {
+  assert.equal(isControlReminder("[runaway guard] The immediately repeated tool action has now occurred 3 times with the same arguments. Do not repeat it unchanged."), true);
+  assert.equal(isControlReminder("[runaway guard] 同一工具动作已以相同参数连续重复 3 次。不要原样重复。"), true);
+  assert.equal(isControlReminder("<system-reminder> temporary runtime reminder for the current Turn only </system-reminder>"), true);
+  assert.equal(isControlReminder("请帮我修复这个函数并补充单元测试"), false);
+  assert.equal(isControlReminder("write a deployment guide for the service"), false);
 });
 
 test("candidate clipping keeps head and tail within the requested budget", () => {

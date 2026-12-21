@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.36 — GPT-6.3 持久模式与运行时提醒修复
+
+- **持久模式（持续模式）**：GPT-6.3 Astra 及之后的 Astra 模型自动暴露 `persistent` 档位，并改用 Responses API 转发；保留 `reasoning.effort`（`disabled` / `persistent`）、`reasoning.experimental.persistent`、`background`、`clock` 工具等字段，同时继续应用提示词装甲、泄露拦截、模型映射和输出预算地板。可通过 `persistent: false` 或 `ARMOR_PERSISTENT=0` 关闭。
+- **Responses 提示词装甲**：装甲提示词写入 `instructions` 最前，只给 Responses 用户消息追加尾部约束，不改写工具调用结果。
+- **运行时控制消息原样透传**：`[runaway guard]`、`[system-reminder]` 等运行时提醒不再进入规范化或改写流程，也不产生改写记录。
+- **改写文本默认不再拼进回答**：`showRewrite` 默认改为 `false`，旧配置一次性迁移；即使手动开启，也只在成功且有正文的回答前显示。
+- **模型数量上限提示**：插件页「生效模型」显示当前已暴露的 Armor 模型数量，并提示 Magpie 默认每个供应商只暴露前 24 个模型以及 `magpie provider models armor +<模型名>` 命令；README 补充对应常见问题。
+- **测试**：新增 Responses 协议、持久字段透传、提示词装甲与泄露拦截回归测试；完整测试 **145/145** 通过。
+
 ## 0.3.35 — SSE 注释心跳与自定义网关端口支持
 
 - **SSE 注释心跳（PR #9）**：普通流和 Best-of-N 共用 SSE 注释 `: keepalive`，不再把 U+200B 写进 `content` 和 `reasoning_content`，避免纯工具调用前产生空白正文/思考块；读取端已有积压时跳过心跳，开始转发、结束、取消或中止时停止计时器。保留 `ARMOR_STREAM_HEARTBEAT_MS`，移除 `ARMOR_STREAM_TEXT_HEARTBEAT`。仅按模型事件计时的客户端可能继续等待真实输出。

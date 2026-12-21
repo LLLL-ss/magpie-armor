@@ -73,6 +73,14 @@ test('settings page exposes the best-of-N toggle', () => {
   assert.match(html, /toggleSetting\('bestOfN'\)/);
 });
 
+test('models page explains the Magpie 24-model exposure cap and command', () => {
+  const html = readFileSync(new URL('../page/ui.html', import.meta.url), 'utf8');
+  assert.match(html, /id="targetExposureNote"/);
+  assert.match(html, /前 24 个模型/);
+  assert.match(html, /magpie provider models armor/);
+  assert.match(html, /id="showRewriteToggle"[^>]*aria-pressed="false"/);
+});
+
 test('catalog shares pending work, honors cache preferences and recovers after failure', async t => {
   let calls = 0, fail = false;
   let release, started;

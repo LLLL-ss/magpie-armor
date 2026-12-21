@@ -40,6 +40,23 @@ async function service(t) {
   return { home, get, post };
 }
 
+test('legacy default showRewrite is migrated off once for existing configs', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'armor-migrate-'));
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ showRewrite: true, custom: 'keep' }));
+  const server = startArmorService({ home, port: 0, providerId: 'armor' });
+  server.ref();
+  t.after(async () => {
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+    rmSync(home, { recursive: true, force: true });
+  });
+  if (!server.listening) await once(server, 'listening');
+  const saved = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'));
+  assert.equal(saved.showRewrite, false);
+  assert.equal(saved.custom, 'keep');
+  const meta = JSON.parse(readFileSync(join(home, 'config-meta.json'), 'utf8'));
+  assert.equal(meta.showRewriteDefault, 2);
+});
+
 test('privacy helpers redact secrets and normalize URL trailing punctuation', () => {
   const safe = redactSecrets('Authorization: Bearer abcdefgh123456 Cookie: sid=secret123 api_key=sk-abcdef123456 password=hunter2');
   for (const secret of ['abcdefgh123456', 'secret123', 'sk-abcdef123456', 'hunter2']) {

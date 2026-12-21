@@ -1571,7 +1571,7 @@
                 </div>
                 <div class="setting-row">
                   <div class="setting-copy"><span class="setting-label" id="showRewriteLabel">显示改写文本</span><span class="setting-hint">收益：直观对照改写前后 · 消耗：不增加模型调用，回答开头会多一段文字</span></div>
-                  <button class="toggle" id="showRewriteToggle" type="button" role="switch" aria-labelledby="showRewriteLabel" aria-describedby="toggleTip" aria-pressed="true" aria-checked="true" data-tip="显示改写文本" data-tip-benefit="在最终回答最前面显示改写后的问题，方便一眼核对改写是否改变了原意。" data-tip-cost="不增加模型调用；回答开头会多一段改写文本，内容也会显得更长。"><span class="sr-only">切换答案前缀</span></button>
+                  <button class="toggle" id="showRewriteToggle" type="button" role="switch" aria-labelledby="showRewriteLabel" aria-describedby="toggleTip" aria-pressed="false" aria-checked="false" data-tip="显示改写文本" data-tip-benefit="在最终回答最前面显示改写后的问题，方便一眼核对改写是否改变了原意。" data-tip-cost="不增加模型调用；回答开头会多一段改写文本，内容也会显得更长。"><span class="sr-only">切换答案前缀</span></button>
                 </div>
               </div>
             </section>
@@ -1699,6 +1699,7 @@
           <span class="panel-header-side" id="targetSaveHint">更改自动保存</span>
         </div>
         <section class="surface surface-pad">
+          <p class="section-note" id="targetExposureNote">已暴露 <strong id="targetExposed">0</strong> 个 Armor 模型。Magpie 每个供应商默认只暴露前 24 个模型；若需要的模型没有出现，请运行 <code>magpie provider models armor +&lt;模型名&gt;</code> 后点击「刷新目录」。</p>
           <div class="toolbar">
             <label class="search-field" for="targetSearch">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -1943,7 +1944,7 @@
       fastFirstByte: incoming.fastFirstByte !== false,
       normalize: incoming.normalize !== false,
       rewrite: incoming.rewrite !== false,
-      showRewrite: incoming.showRewrite !== false,
+      showRewrite: incoming.showRewrite === true,
       showReasoning: incoming.showReasoning === true,
       bestOfN: incoming.bestOfN === true,
       rewriterModel: text(incoming.rewriterModel),
@@ -2047,8 +2048,8 @@
     $('normalizeToggle').setAttribute('aria-checked', String(state.config.normalize !== false));
     $('rewriteToggle').setAttribute('aria-pressed', String(state.config.rewrite !== false));
     $('rewriteToggle').setAttribute('aria-checked', String(state.config.rewrite !== false));
-    $('showRewriteToggle').setAttribute('aria-pressed', String(state.config.showRewrite !== false));
-    $('showRewriteToggle').setAttribute('aria-checked', String(state.config.showRewrite !== false));
+    $('showRewriteToggle').setAttribute('aria-pressed', String(state.config.showRewrite === true));
+    $('showRewriteToggle').setAttribute('aria-checked', String(state.config.showRewrite === true));
     $('showReasoningToggle').setAttribute('aria-pressed', String(state.config.showReasoning === true));
     $('showReasoningToggle').setAttribute('aria-checked', String(state.config.showReasoning === true));
     $('bestOfNToggle').setAttribute('aria-pressed', String(state.config.bestOfN === true));
@@ -2167,6 +2168,8 @@
     else if (!visible.length) list.appendChild(create('div', 'empty-state', '没有匹配的模型'));
     $('targetCount').textContent = String(selectedCount());
     $('targetTotal').textContent = String(state.targets.length);
+    const exposed = $('targetExposed');
+    if (exposed) exposed.textContent = String(state.targets.length);
     restoreList(list, scroll, key);
   }
 

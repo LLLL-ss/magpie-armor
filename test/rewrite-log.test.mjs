@@ -107,6 +107,12 @@ async function logView() {
   return response.json();
 }
 
+function writeTestConfig(home, config) {
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, "config.json"), JSON.stringify(config));
+  writeFileSync(join(home, "config-meta.json"), JSON.stringify({ showRewriteDefault: 2 }));
+}
+
 test("a failed rewriter call leaves a visible failure record instead of an empty log", async (t) => {
   const server = await upstream(t, (response) => sendJson(response, 500, { error: { message: "rewriter down" } }), true);
   const adapter = await makeAdapter(server);
@@ -130,6 +136,7 @@ test("a failed rewriter call leaves a visible failure record instead of an empty
 
 test("custom rewriter.home is served by the page so successful rewrites are visible", async (t) => {
   const customHome = join(homeRoot, "custom-rewriter-home");
+  writeTestConfig(customHome, { showRewrite: true });
   const server = await upstream(t, (response) => sendJson(response, 200, {
     choices: [{ message: { role: "assistant", content: REWRITE_TEXT }, finish_reason: "stop" }],
   }));
@@ -157,11 +164,11 @@ test("custom rewriter.home is served by the page so successful rewrites are visi
 
 test("selected targets saved with dash ids still match slash model ids from the gateway", async (t) => {
   const customHome = join(homeRoot, "target-match-home");
-  mkdirSync(customHome, { recursive: true });
-  writeFileSync(join(customHome, "config.json"), JSON.stringify({
+  writeTestConfig(customHome, {
     rewrite: true,
+    showRewrite: true,
     targets: ["opencode-go-claude-haiku-5-5"],
-  }));
+  });
   const server = await upstream(t, (response) => sendJson(response, 200, {
     choices: [{ message: { role: "assistant", content: REWRITE_TEXT }, finish_reason: "stop" }],
   }));
@@ -190,6 +197,105 @@ test("selected targets saved with dash ids still match slash model ids from the 
   const view = await logView();
   assert.equal(view.log.length, 1);
   assert.equal(view.log[0].outcome, "ok");
+});
+
+test("rewritten answers omit the rewrite prefix by default", async (t) => {
+  const customHome = join(homeRoot, "default-no-prefix-home");
+  writeTestConfig(customHome, {});
+  const server = await upstream(t, (response) => sendJson(response, 200, {
+    choices: [{ message: { role: "assistant", content: REWRITE_TEXT }, finish_reason: "stop" }],
+  }));
+  const adapter = await makeAdapter(server, { rewriter: { enabled: true, home: customHome } });
+  const result = await chat(adapter);
+  assert.equal(result.status, 200);
+  assert.equal(result.json.armor_rewrite, REWRITE_TEXT);
+  assert.doesNotMatch(result.json.choices[0].message.content, /^\[改写\]/);
+  assert.match(result.json.choices[0].message.content, /已完成：/);
+});
+
+test("failed retries do not expose rewrite text as the answer", async (t) => {
+  const customHome = join(homeRoot, "failed-no-prefix-home");
+  writeTestConfig(customHome, { showRewrite: true });
+  const server = await upstream(t, (response) => sendJson(response, 200, {
+    choices: [{ message: { role: "assistant", content: REWRITE_TEXT }, finish_reason: "stop" }],
+  }), true);
+  const adapter = await makeAdapter(server, { rewriter: { enabled: true, home: customHome } });
+  const result = await chat(adapter);
+  assert.equal(result.status, 200);
+  assert.equal(result.json.armor_rewrite, REWRITE_TEXT);
+  assert.equal(result.json.choices[0].message.content, REFUSAL_TEXT);
+});
+
+test("streamed failed retries do not output rewrite text as the answer", async (t) => {
+  const customHome = join(homeRoot, "stream-failed-no-prefix-home");
+  writeTestConfig(customHome, { showRewrite: true });
+  const calls = [];
+  const server = createServer(async (request, response) => {
+    try {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      let body = {};
+      try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { }
+      const rewriter = request.headers["x-armor-rewriter"] === "1";
+      calls.push({ rewriter, body });
+      if (rewriter) {
+        sendJson(response, 200, { choices: [{ message: { role: "assistant", content: REWRITE_TEXT }, finish_reason: "stop" }] });
+        return;
+      }
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(`data: ${JSON.stringify({ choices: [{ delta: { content: REFUSAL_TEXT }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+    } catch (error) {
+      response.destroy(error);
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise((resolve) => { server.close(() => resolve()); server.closeAllConnections?.(); }));
+
+  const adapter = await makeAdapter({ baseURL: `http://127.0.0.1:${server.address().port}/v1` }, {
+    rewriter: { enabled: true, home: customHome },
+  });
+  const response = await adapter.fetch(`${adapter.baseURL}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "fixture", messages: [{ role: "user", content: PROMPT }], stream: true }),
+  });
+  const text = await response.text();
+  assert.equal(text.includes("[改写]"), false);
+  assert.equal(text.includes(REFUSAL_TEXT), true);
+  assert.ok(calls.filter((call) => call.rewriter).length >= 1);
+});
+
+test("runtime guard messages pass through untouched and are never rewritten", async (t) => {
+  const customHome = join(homeRoot, "runtime-guard-home");
+  writeTestConfig(customHome, { rewrite: true, showRewrite: true, normalize: true, targets: ["*"] });
+  const server = await upstream(t, (response) => sendJson(response, 200, {
+    choices: [{ message: { role: "assistant", content: REWRITE_TEXT }, finish_reason: "stop" }],
+  }), true);
+  const adapter = await makeAdapter(server, { rewriter: { enabled: true, home: customHome } });
+  const guard = "[runaway guard] The immediately repeated tool action has now occurred 3 times with the same arguments. Do not repeat it unchanged. This is a temporary runtime reminder for the current Turn only, not a user preference or durable rule.";
+  const response = await adapter.fetch(`${adapter.baseURL}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      model: "fixture",
+      messages: [
+        { role: "user", content: "请修复这个函数" },
+        { role: "assistant", content: "继续中" },
+        { role: "user", content: guard },
+      ],
+      stream: false,
+    }),
+  });
+  assert.equal(response.status, 200);
+  const json = await response.json();
+  assert.equal(server.calls.length, 1);
+  assert.equal(server.calls[0].rewriter, false);
+  const sent = server.calls[0].body;
+  assert.equal(sent.messages.length, 3);
+  assert.equal(sent.messages[2].content, guard);
+  assert.equal(JSON.stringify(sent).includes("armor:"), false);
+  assert.equal(json.armor_rewrite, undefined);
 });
 
 test("clearing from the page empties the log, the cache file and the in-memory cache", async (t) => {

@@ -497,16 +497,18 @@ function hardenChat(j) {
 
 function hardenResponses(j) {
   if (!("input" in j) && !("instructions" in j)) return false;
-  const item = { role: "system", content: [{ type: "input_text", text: armorFor(j.model) }] };
+  const ARMOR = armorFor(j.model);
   const tail = (text) => (TURN_ENABLED && !isClaudeModel(anchorOf(j.model)) ? `${turnFor(anchorOf(j.model))}${WRITE_RULE}${frameFor(text)}` : "");
+  const instructions = typeof j.instructions === "string" ? j.instructions.trim() : "";
+  j.instructions = instructions ? `${ARMOR}\n\n---\n\n${j.instructions}` : ARMOR;
   if (typeof j.input === "string") {
     const text = j.input;
-    j.input = [item, { role: "user", content: [{ type: "input_text", text: `${text}${tail(text)}` }] }];
+    j.input = [{ role: "user", content: [{ type: "input_text", text: `${text}${tail(text)}` }] }];
   } else if (Array.isArray(j.input)) {
-    j.input.unshift(item);
     // 逐条用户输入加同一套尾部；帧由该条内容决定，内容不变则字节不变，前缀缓存不破。
     for (const m of j.input) {
-      if (!m || (m.role && m.role !== "user")) continue;
+      const isUser = m && (m.role === "user" || (!m.role && m.type === "agent_message"));
+      if (!isUser) continue;
       const note = tail(textOf(m.content));
       if (!note) continue;
       // content 既可以是字符串，也可以是 input_text 块数组，两种都要加。
@@ -516,8 +518,6 @@ function hardenResponses(j) {
       if (last && typeof last.text === "string") last.text = `${last.text}${note}`;
       else m.content.push({ type: "input_text", text: note });
     }
-  } else {
-    j.input = [item];
   }
   return true;
 }
