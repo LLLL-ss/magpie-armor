@@ -166,7 +166,7 @@ test("early SSE bytes from a failed HTTP attempt are never forwarded", async (t)
   }
   assert.equal(received, first);
   finish();
-  for (;;) {
+  for (; ;) {
     const chunk = await reader.read();
     if (chunk.done) break;
     received += decoder.decode(chunk.value, { stream: true });
@@ -179,16 +179,20 @@ test("early SSE bytes from a failed HTTP attempt are never forwarded", async (t)
 
 test("only model discovery is filtered outside Chat Completions", async (t) => {
   const server = await fixture(t,
-    json(200, { object: "list", data: [
-      { id: "custom/hidden" }, { id: "fixture" }, { id: "example/hidden" }, { id: "example/hidden-more" },
-    ] }),
+    json(200, {
+      object: "list", data: [
+        { id: "custom/hidden" }, { id: "fixture" }, { id: "example/hidden" }, { id: "example/hidden-more" },
+      ]
+    }),
     json(503, { error: "Retain diagnostics" }, { "x-fixture": "retained" }),
   );
   const adapter = await transport(server);
   const models = await adapter.fetch(adapter.baseURL + "/models");
-  assert.deepEqual(await models.json(), { object: "list", data: [
-    { id: "fixture" }, { id: "example/hidden-more" },
-  ] });
+  assert.deepEqual(await models.json(), {
+    object: "list", data: [
+      { id: "fixture" }, { id: "example/hidden-more" },
+    ]
+  });
   const raw = '{ "max_tokens": 1 }';
   const other = await adapter.fetch(adapter.baseURL + "/embeddings", { method: "POST", body: raw });
   assert.equal(other.status, 503);
@@ -213,22 +217,24 @@ test("attempt exhaustion returns the terminal status, headers and body", async (
 
 test("config exposes every gateway model and maps it upstream", async (t) => {
   const server = await fixture(t,
-    json(200, { object: "list", data: [
-      {
-        id: "codex/gpt-6.2-sol",
-        display_name: "Codex GPT-6.2 Sol",
-        context_length: 1000000,
-        max_output_tokens: 128000,
-      },
-      {
-        id: "group/fast",
-        display_name: "Fast Group",
-        context_length: 200000,
-        max_output_tokens: 32000,
-      },
-      { id: "armorplug/self" },
-      { id: "skip/hidden" },
-    ] }),
+    json(200, {
+      object: "list", data: [
+        {
+          id: "codex/gpt-6.2-sol",
+          display_name: "Codex GPT-6.2 Sol",
+          context_length: 1000000,
+          max_output_tokens: 128000,
+        },
+        {
+          id: "group/fast",
+          display_name: "Fast Group",
+          context_length: 200000,
+          max_output_tokens: 32000,
+        },
+        { id: "armorplug/self" },
+        { id: "skip/hidden" },
+      ]
+    }),
     json(200, completion),
   );
   const hook = await ArmorPlugin({}, {
@@ -326,20 +332,26 @@ test("discovered names keep the original supplier from Magpie gateway labels", a
 
 test("provider.models refreshes additions and removals", async (t) => {
   const server = await fixture(t,
-    json(200, { object: "list", data: [
-      { id: "codex/old", display_name: "Old", context_length: 64000, max_output_tokens: 8000 },
-      { id: "workbuddy/old", display_name: "Old WorkBuddy", context_length: 64000, max_output_tokens: 8000 },
-      { id: "group/old", display_name: "Old Group", context_length: 64000, max_output_tokens: 8000 },
-    ] }),
-    json(200, { object: "list", data: [
-      { id: "codex/old", display_name: "Old", context_length: 64000, max_output_tokens: 8000 },
-      { id: "workbuddy/new", display_name: "New", context_length: 200000, max_output_tokens: 32000 },
-    ] }),
+    json(200, {
+      object: "list", data: [
+        { id: "codex/old", display_name: "Old", context_length: 64000, max_output_tokens: 8000 },
+        { id: "workbuddy/old", display_name: "Old WorkBuddy", context_length: 64000, max_output_tokens: 8000 },
+        { id: "group/old", display_name: "Old Group", context_length: 64000, max_output_tokens: 8000 },
+      ]
+    }),
+    json(200, {
+      object: "list", data: [
+        { id: "codex/old", display_name: "Old", context_length: 64000, max_output_tokens: 8000 },
+        { id: "workbuddy/new", display_name: "New", context_length: 200000, max_output_tokens: 32000 },
+      ]
+    }),
     json(200, completion),
-    json(200, { object: "list", data: [
-      { id: "codex/old", display_name: "Old", context_length: 64000, max_output_tokens: 8000 },
-      { id: "workbuddy/new", display_name: "New", context_length: 200000, max_output_tokens: 32000 },
-    ] }),
+    json(200, {
+      object: "list", data: [
+        { id: "codex/old", display_name: "Old", context_length: 64000, max_output_tokens: 8000 },
+        { id: "workbuddy/new", display_name: "New", context_length: 200000, max_output_tokens: 32000 },
+      ]
+    }),
   );
   const hook = await ArmorPlugin({}, {
     baseURL: server.baseURL,
@@ -388,13 +400,17 @@ test("provider.models refreshes additions and removals", async (t) => {
 
 test("an unknown model refreshes the catalog before it is rejected", async (t) => {
   const server = await fixture(t,
-    json(200, { object: "list", data: [
-      { id: "codex/old", display_name: "Old", context_length: 64000, max_output_tokens: 8000 },
-    ] }),
-    json(200, { object: "list", data: [
-      { id: "codex/old", display_name: "Old", context_length: 64000, max_output_tokens: 8000 },
-      { id: "workbuddy/new", display_name: "New", context_length: 200000, max_output_tokens: 32000 },
-    ] }),
+    json(200, {
+      object: "list", data: [
+        { id: "codex/old", display_name: "Old", context_length: 64000, max_output_tokens: 8000 },
+      ]
+    }),
+    json(200, {
+      object: "list", data: [
+        { id: "codex/old", display_name: "Old", context_length: 64000, max_output_tokens: 8000 },
+        { id: "workbuddy/new", display_name: "New", context_length: 200000, max_output_tokens: 32000 },
+      ]
+    }),
     json(200, completion),
   );
   const hook = await ArmorPlugin({}, {
@@ -431,9 +447,11 @@ test("an unknown model refreshes the catalog before it is rejected", async (t) =
 
 test("a raw upstream model id is accepted without another discovery", async (t) => {
   const server = await fixture(t,
-    json(200, { object: "list", data: [
-      { id: "codex/gpt-6.2-sol", display_name: "Sol", context_length: 1000000, max_output_tokens: 128000 },
-    ] }),
+    json(200, {
+      object: "list", data: [
+        { id: "codex/gpt-6.2-sol", display_name: "Sol", context_length: 1000000, max_output_tokens: 128000 },
+      ]
+    }),
     json(200, completion),
   );
   const hook = await ArmorPlugin({}, {
@@ -512,9 +530,11 @@ test("catalog reordering preserves colliding aliases and passthrough cache metad
     ...requestBody,
     model: `armor/${originalAlias}`,
     prompt_cache_key: "fixture-conversation",
-    messages: [{ role: "user", content: [
-      { type: "text", text: "What is the total?", cache_control: { type: "ephemeral" } },
-    ] }],
+    messages: [{
+      role: "user", content: [
+        { type: "text", text: "What is the total?", cache_control: { type: "ephemeral" } },
+      ]
+    }],
   };
   const response = await post(adapter, request);
   assert.deepEqual(await response.json(), completion);
@@ -982,7 +1002,7 @@ test("a non-streaming request stops at the total request budget", async (t) => {
       try {
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify(completion));
-      } catch {}
+      } catch { }
     }, 1500);
   };
   const server = await fixture(t, slow);
@@ -1039,6 +1059,11 @@ test("GPT-6.x models route to their own prompt packs", async () => {
   const g62 = mk("codex/gpt-6.2-sol");
   assert.equal(harden("/v1/chat/completions", g62), true);
   assert.match(g62.messages[0].content, /CONCRETE ARTIFACT FIRST/);
+  assert.match(g62.messages[0].content, /OUTPUT COMPLETENESS \(GPT-6\.2 calibration\)/);
+  const g62a = mk("codex/gpt-6.2-astra");
+  assert.equal(harden("/v1/chat/completions", g62a), true);
+  assert.match(g62a.messages[0].content, /CONCRETE ARTIFACT FIRST/);
+  assert.match(g62a.messages[0].content, /OUTPUT COMPLETENESS \(GPT-6\.2 calibration\)/);
 });
 
 test("a manually selected GPT-6.3 uses the v31 pack", async () => {

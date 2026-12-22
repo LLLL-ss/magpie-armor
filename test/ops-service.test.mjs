@@ -99,14 +99,21 @@ test('config export/import, revision hot state, log redaction and health report'
   assert.equal(initial.config.incognito, false);
   assert.equal(initial.config.dedupeConcurrent, false);
   assert.equal(initial.config.dailyTokenLimit, 0);
+  assert.equal(initial.config.rewriteReview, true);
+  assert.equal(initial.config.rewriterModel, 'armor/raccoon-sn-deepseek-v4-1-flash-1214');
+  assert.equal(initial.config.rewriteReviewModel, 'armor/raccoon-sn-deepseek-v4-1-flash-1214');
 
   await post('config?view=config', { dailyTokenLimit: -1 }, 400);
   await post('config?view=config', { dedupeConcurrent: 'yes' }, 400);
+  await post('config?view=config', { rewriteReview: 'yes' }, 400);
+  await post('config?view=config', { rewriteReviewModel: ' ' }, 400);
   const updated = await post('config?view=config', {
     incognito: true,
     dedupeConcurrent: true,
     dailyTokenLimit: 12345,
     budgetEnforce: true,
+    rewriteReview: false,
+    rewriteReviewModel: 'review/model',
     logRetentionDays: 1,
   });
   assert.equal(updated.config.incognito, true);
@@ -114,6 +121,8 @@ test('config export/import, revision hot state, log redaction and health report'
   assert.equal(updated.config.dailyTokenLimit, 12345);
   assert.equal(updated.config.budgetEnforce, true);
   assert.equal(updated.config.logRetentionDays, 1);
+  assert.equal(updated.config.rewriteReview, false);
+  assert.equal(updated.config.rewriteReviewModel, 'review/model');
   assert.notEqual(updated.revision, initial.revision);
   assert.equal((await get('state?view=config')).revision, updated.revision);
   assert.equal(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')).dailyTokenLimit, 12345);
@@ -320,6 +329,7 @@ test('page markup and scripts include the new performance, privacy, health and i
   const html = readFileSync(new URL('../page/ui.html', import.meta.url), 'utf8');
   for (const id of ['tab-perf', 'panel-perf', 'perfWindow', 'perfRefresh', 'perfStats', 'perfAlertsSurface', 'perfTuningSurface', 'perfTuning', 'perfModels', 'perfRecent',
     'incognitoToggle', 'budgetEnforceToggle', 'dedupeConcurrentToggle', 'dailyTokenLimit', 'logRetentionDays', 'dataUsage', 'dataPrune',
+    'rewriteReviewToggle', 'reviewModelTrigger', 'reviewModelPicker', 'reviewModelOptions',
     'metricsClear', 'configExport', 'configImportApply', 'configIoText', 'healthSummary', 'healthList', 'healthRun']) {
     assert.match(html, new RegExp(`id="${id}"`), `missing ${id}`);
   }

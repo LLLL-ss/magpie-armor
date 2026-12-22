@@ -85,7 +85,7 @@ let activeGatewayURL = "";
 
 // 同一次插件生命周期里，模块加载（默认目录）与插件初始化（rewriter.home / servicePort）会各调用一次。
 // 目录和端口相同直接复用并更新网关地址；目录或端口不同则换掉旧服务，否则页面会一直读旧目录或旧端口。
-export function startArmorService({ home, port, providerId = "", fallbackModels = [], defaultRewriterModel = "armor/opencode-go-deepseek-v4.1-flash", hooks = null, gatewayURL = "" }) {
+export function startArmorService({ home, port, providerId = "", fallbackModels = [], defaultRewriterModel = "armor/raccoon-sn-deepseek-v4-1-flash-1214", defaultReviewerModel = "armor/raccoon-sn-deepseek-v4-1-flash-1214", hooks = null, gatewayURL = "" }) {
   const resolvedGatewayURL = normalizeGatewayURL(gatewayURL || resolveGatewayURL({ home: process.env.HOME, env: process.env }));
   const serviceSpec = `${home}\u0000${port}`;
   if (server && server.listening) {
@@ -133,6 +133,8 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     dailyTokenLimit: 0,
     budgetEnforce: false,
     rewriterModel: defaultRewriterModel,
+    rewriteReview: true,
+    rewriteReviewModel: defaultReviewerModel,
     targets: ["*"],
     claudeModels: [],
     pageCatalogTtl: 15,
@@ -144,9 +146,9 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     pageLogLimit: [5, 10, 20],
     logRetentionDays: [0, 1, 7, 30],
   };
-  const BOOL_KEYS = ["rewrite", "showRewrite", "showReasoning", "bestOfN", "fastFirstByte", "normalize", "incognito", "dedupeConcurrent", "budgetEnforce"];
+  const BOOL_KEYS = ["rewrite", "showRewrite", "showReasoning", "bestOfN", "fastFirstByte", "normalize", "incognito", "dedupeConcurrent", "budgetEnforce", "rewriteReview"];
   const CONFIG_KEYS = ["fastFirstByte", "rewrite", "showRewrite", "showReasoning", "bestOfN", "normalize", "incognito", "dedupeConcurrent", "logRetentionDays",
-    "dailyTokenLimit", "budgetEnforce", "rewriterModel", "targets", "claudeModels", "pageCatalogTtl", "pageLogLimit"];
+    "dailyTokenLimit", "budgetEnforce", "rewriterModel", "rewriteReview", "rewriteReviewModel", "targets", "claudeModels", "pageCatalogTtl", "pageLogLimit"];
   const configRevisionOf = (raw) => createHash("sha256").update(String(raw || "")).digest("hex").slice(0, 12);
   const readConfigInfo = () => {
     let raw = "", parsed = null, exists = false, valid = true, error = "";
@@ -196,6 +198,10 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     if (Object.hasOwn(patch, "rewriterModel")) {
       if (typeof patch.rewriterModel !== "string" || !patch.rewriterModel) throw new Error("invalid rewriterModel");
       next.rewriterModel = patch.rewriterModel;
+    }
+    if (Object.hasOwn(patch, "rewriteReviewModel")) {
+      if (typeof patch.rewriteReviewModel !== "string" || !patch.rewriteReviewModel.trim()) throw new Error("invalid rewriteReviewModel");
+      next.rewriteReviewModel = patch.rewriteReviewModel.trim();
     }
     if (Object.hasOwn(patch, "targets")) {
       if (!Array.isArray(patch.targets)) throw new Error("invalid targets");
@@ -885,7 +891,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     if (config.rewrite === false || offFile) {
       checks.push({ id: "rewrite", status: "info", title: "改写状态", message: offFile ? "检测到 rewriter.off，改写已关闭。" : "设置页已关闭改写开关。" });
     } else {
-      checks.push({ id: "rewrite", status: "ok", title: "改写状态", message: `改写已启用，默认模型 ${config.rewriterModel || defaultRewriterModel}。` });
+      checks.push({ id: "rewrite", status: "ok", title: "改写状态", message: `改写已启用，默认模型 ${config.rewriterModel || defaultRewriterModel}；AI 审核：${config.rewriteReview === false ? "关闭" : config.rewriteReviewModel || defaultReviewerModel}。` });
     }
     const limit = Number.isFinite(Number(config.dailyTokenLimit)) ? Math.max(0, Number(config.dailyTokenLimit)) : 0;
     if (limit > 0) {

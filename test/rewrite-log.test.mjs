@@ -70,7 +70,7 @@ async function makeAdapter(server, options = {}) {
     attemptTimeoutMs: 3000,
     discover: false,
     ...options,
-    rewriter: { enabled: true, ...(options.rewriter || {}) },
+    rewriter: { enabled: true, review: false, ...(options.rewriter || {}) },
   });
   const config = {};
   await hook.config(config);

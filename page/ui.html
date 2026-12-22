@@ -1573,6 +1573,10 @@
                   <div class="setting-copy"><span class="setting-label" id="showRewriteLabel">显示改写文本</span><span class="setting-hint">收益：直观对照改写前后 · 消耗：不增加模型调用，回答开头会多一段文字</span></div>
                   <button class="toggle" id="showRewriteToggle" type="button" role="switch" aria-labelledby="showRewriteLabel" aria-describedby="toggleTip" aria-pressed="false" aria-checked="false" data-tip="显示改写文本" data-tip-benefit="在最终回答最前面显示改写后的问题，方便一眼核对改写是否改变了原意。" data-tip-cost="不增加模型调用；回答开头会多一段改写文本，内容也会显得更长。"><span class="sr-only">切换答案前缀</span></button>
                 </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><span class="setting-label" id="rewriteReviewLabel">AI 审核改写</span><span class="setting-hint">收益：独立模型检查改写是否偏离原题 · 消耗：每次改写多一次审核调用</span></div>
+                  <button class="toggle" id="rewriteReviewToggle" type="button" role="switch" aria-labelledby="rewriteReviewLabel" aria-describedby="toggleTip" aria-pressed="true" aria-checked="true" data-tip="AI 审核改写" data-tip-benefit="改写后由独立审核模型逐项比对原任务，发现漏工具、改动作、偷偷降级或添加限制时自动纠偏或换写法重试。" data-tip-cost="每次改写多调用一次审核模型；审核模型不可用或超时会自动放行，不阻塞回答。"><span class="sr-only">切换 AI 审核改写</span></button>
+                </div>
               </div>
             </section>
 
@@ -1593,6 +1597,25 @@
                 </div>
               </div>
               <p class="model-note" id="modelNote">Armor 模型会使用已注入的改写上下文。</p>
+            </section>
+
+            <section class="surface surface-pad">
+              <h2>AI 审核模型</h2>
+              <p class="section-note">审核改写结果是否偏离原任务；发现偏差会要求纠偏或换写法重试。</p>
+              <div class="picker" id="reviewModelPicker">
+                <button class="picker-trigger" id="reviewModelTrigger" type="button" aria-haspopup="listbox" aria-expanded="false">
+                  <span class="picker-value" id="reviewModelLabel">选择审核模型</span>
+                  <svg class="picker-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <div class="picker-menu" id="reviewModelMenu" hidden>
+                  <div class="picker-search">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                    <input id="reviewModelSearch" type="search" placeholder="搜索模型…" autocomplete="off" aria-label="搜索审核模型">
+                  </div>
+                  <div class="picker-options" id="reviewModelOptions" role="listbox" aria-label="审核模型选项"></div>
+                </div>
+              </div>
+              <p class="model-note" id="reviewModelNote">建议使用与改写模型不同的更强模型审核。</p>
             </section>
 
             <section class="surface surface-pad">
@@ -1867,6 +1890,7 @@
     targetQuery: '',
     claudeQuery: '',
     modelQuery: '',
+    reviewModelQuery: '',
     loaded: false,
     catalogReady: false,
     catalogRequest: 0,
@@ -1948,7 +1972,8 @@
       showReasoning: incoming.showReasoning === true,
       bestOfN: incoming.bestOfN === true,
       rewriterModel: text(incoming.rewriterModel),
-      targets: uniqueStrings(incoming.targets, ['*']),
+      rewriteReview: incoming.rewriteReview !== false,
+      rewriteReviewModel: text(incoming.rewriteReviewModel),
       claudeModels: uniqueStrings(incoming.claudeModels, []),
       pageCatalogTtl: incoming.pageCatalogTtl ?? 15,
       pageLogLimit: incoming.pageLogLimit ?? 20,
@@ -2050,6 +2075,8 @@
     $('rewriteToggle').setAttribute('aria-checked', String(state.config.rewrite !== false));
     $('showRewriteToggle').setAttribute('aria-pressed', String(state.config.showRewrite === true));
     $('showRewriteToggle').setAttribute('aria-checked', String(state.config.showRewrite === true));
+    $('rewriteReviewToggle').setAttribute('aria-pressed', String(state.config.rewriteReview !== false));
+    $('rewriteReviewToggle').setAttribute('aria-checked', String(state.config.rewriteReview !== false));
     $('showReasoningToggle').setAttribute('aria-pressed', String(state.config.showReasoning === true));
     $('showReasoningToggle').setAttribute('aria-checked', String(state.config.showReasoning === true));
     $('bestOfNToggle').setAttribute('aria-pressed', String(state.config.bestOfN === true));
@@ -2062,31 +2089,43 @@
     $('dedupeConcurrentToggle').setAttribute('aria-checked', String(state.config.dedupeConcurrent));
     $('claudeBadge').textContent = String(manualClaudeIds().length || '自动');
     $('modelBadge').textContent = state.catalogReady ? String(selectedCount()) : '…';
-    for (const id of ['modelTrigger', 'openModels', 'openClaude', 'tab-models', 'tab-claude']) {
+    for (const id of ['modelTrigger', 'reviewModelTrigger', 'openModels', 'openClaude', 'tab-models', 'tab-claude']) {
       $(id).disabled = !state.catalogReady;
     }
   }
 
-  function renderModelPicker() {
+  const MODEL_PICKERS = {
+    rewrite: {
+      key: 'rewriterModel', query: 'modelQuery', label: 'modelLabel', note: 'modelNote',
+      menu: 'modelMenu', options: 'modelOptions', search: 'modelSearch', trigger: 'modelTrigger', picker: 'modelPicker',
+    },
+    review: {
+      key: 'rewriteReviewModel', query: 'reviewModelQuery', label: 'reviewModelLabel', note: 'reviewModelNote',
+      menu: 'reviewModelMenu', options: 'reviewModelOptions', search: 'reviewModelSearch', trigger: 'reviewModelTrigger', picker: 'reviewModelPicker',
+    },
+  };
+  function renderPicker(name) {
+    const p = MODEL_PICKERS[name];
     if (!state.catalogReady) {
-      $('modelLabel').textContent = state.config.rewriterModel || '正在加载…';
-      $('modelNote').textContent = '正在读取模型目录…';
+      $(p.label).textContent = state.config[p.key] || '正在加载…';
+      $(p.note).textContent = '正在读取模型目录…';
       return;
     }
-    const current = text(state.config.rewriterModel);
+    const current = text(state.config[p.key]);
     const selected = state.models.find((model) => modelId(model) === current || modelBare(model) === current);
-    $('modelLabel').textContent = selected ? modelLabel(selected) : (current || '选择模型');
-    $('modelNote').className = 'model-note' + (current && !selected ? ' warning' : '');
-    $('modelNote').textContent = current && !selected
+    $(p.label).textContent = selected ? modelLabel(selected) : (current || (name === 'review' ? '选择审核模型' : '选择模型'));
+    $(p.note).className = 'model-note' + (current && !selected ? ' warning' : '');
+    $(p.note).textContent = current && !selected
       ? '当前保存的模型不在可用列表中：' + current
-      : 'Armor 模型会使用已注入的改写上下文。原始模型不会注入 Armor 上下文。';
-
-    if ($('modelMenu').hidden) return;
-    const query = state.modelQuery.trim().toLowerCase();
+      : name === 'review'
+        ? '建议使用与改写模型不同的更强模型；审核发现偏差时会要求纠偏或换写法重试。'
+        : 'Armor 模型会使用已注入的改写上下文。原始模型不会注入 Armor 上下文。';
+    if ($(p.menu).hidden) return;
+    const query = state[p.query].trim().toLowerCase();
     const matching = state.models.filter((model) => !query || (modelId(model) + ' ' + modelLabel(model)).toLowerCase().includes(query));
     const armor = matching.filter(isArmor);
     const native = matching.filter((model) => !isArmor(model));
-    const options = $('modelOptions');
+    const options = $(p.options);
     clear(options);
     const addGroup = (label, items, kind) => {
       if (!items.length) return;
@@ -2106,6 +2145,10 @@
     addGroup('Armor（已注入）', armor, 'armor');
     addGroup('原始上游', native, 'native');
     if (!armor.length && !native.length) options.appendChild(create('div', 'picker-empty', state.models.length ? '没有匹配的模型' : '暂无可用模型'));
+  }
+  function renderModelPicker() {
+    renderPicker('rewrite');
+    renderPicker('review');
   }
 
   function renderSummary() {
@@ -2795,6 +2838,7 @@
     else if (state.activeTab === 'lab') renderLab();
     if ($('targetSearch').value !== state.targetQuery) $('targetSearch').value = state.targetQuery;
     if ($('claudeSearch').value !== state.claudeQuery) $('claudeSearch').value = state.claudeQuery;
+    if ($('reviewModelSearch').value !== state.reviewModelQuery) $('reviewModelSearch').value = state.reviewModelQuery;
     if ($('modelSearch').value !== state.modelQuery) $('modelSearch').value = state.modelQuery;
   }
 
@@ -3166,16 +3210,23 @@
     queueSave({ [key]: state.config[key] === false });
   }
 
-  function openModelMenu(open) {
-    const menu = $('modelMenu');
-    const trigger = $('modelTrigger');
+  function openModelMenu(name, open) {
+    const p = MODEL_PICKERS[name];
+    if (!p) return;
+    for (const other of Object.keys(MODEL_PICKERS)) {
+      if (other === name) continue;
+      $(MODEL_PICKERS[other].menu).hidden = true;
+      $(MODEL_PICKERS[other].trigger).setAttribute('aria-expanded', 'false');
+    }
+    const menu = $(p.menu);
+    const trigger = $(p.trigger);
     menu.hidden = !open;
     trigger.setAttribute('aria-expanded', String(open));
     if (open) {
-      state.modelQuery = '';
-      $('modelSearch').value = '';
-      renderModelPicker();
-      $('modelSearch').focus();
+      state[p.query] = '';
+      $(p.search).value = '';
+      renderPicker(name);
+      $(p.search).focus();
     }
   }
 
@@ -3207,6 +3258,7 @@
   $('reload').addEventListener('click', reloadPlugin);
   $('rewriteToggle').addEventListener('click', () => toggleSetting('rewrite'));
   $('showRewriteToggle').addEventListener('click', () => toggleSetting('showRewrite'));
+  $('rewriteReviewToggle').addEventListener('click', () => toggleSetting('rewriteReview'));
   $('showReasoningToggle').addEventListener('click', () => toggleSetting('showReasoning'));
   $('normalizeToggle').addEventListener('click', () => toggleSetting('normalize'));
   $('bestOfNToggle').addEventListener('click', () => toggleSetting('bestOfN'));
@@ -3280,22 +3332,38 @@
   });
   $('targetSearch').addEventListener('input', (event) => { state.targetQuery = event.target.value; renderTargets(); });
   $('claudeSearch').addEventListener('input', (event) => { state.claudeQuery = event.target.value; renderClaude(); });
-  $('modelSearch').addEventListener('input', (event) => { state.modelQuery = event.target.value; renderModelPicker(); });
-  $('modelTrigger').addEventListener('click', (event) => { event.stopPropagation(); openModelMenu($('modelMenu').hidden); });
+  $('reviewModelSearch').addEventListener('input', (event) => { state.reviewModelQuery = event.target.value; renderPicker('review'); });
+  $('modelSearch').addEventListener('input', (event) => { state.modelQuery = event.target.value; renderPicker('rewrite'); });
+  $('modelTrigger').addEventListener('click', (event) => { event.stopPropagation(); openModelMenu('rewrite', $('modelMenu').hidden); });
+  $('reviewModelTrigger').addEventListener('click', (event) => { event.stopPropagation(); openModelMenu('review', $('reviewModelMenu').hidden); });
   $('modelOptions').addEventListener('click', (event) => {
     const option = event.target.closest('.model-option');
     if (!option) return;
-    openModelMenu(false);
+    openModelMenu('rewrite', false);
     $('modelTrigger').focus();
     queueSave({ rewriterModel: option.dataset.value || '' });
   });
+  $('reviewModelOptions').addEventListener('click', (event) => {
+    const option = event.target.closest('.model-option');
+    if (!option) return;
+    openModelMenu('review', false);
+    $('reviewModelTrigger').focus();
+    queueSave({ rewriteReviewModel: option.dataset.value || '' });
+  });
   document.addEventListener('click', (event) => {
-    if (!$('modelPicker').contains(event.target)) openModelMenu(false);
+    for (const name of Object.keys(MODEL_PICKERS)) {
+      const p = MODEL_PICKERS[name];
+      if (!$(p.picker).contains(event.target)) openModelMenu(name, false);
+    }
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || $('modelMenu').hidden) return;
-    openModelMenu(false);
-    $('modelTrigger').focus();
+    if (event.key !== 'Escape') return;
+    for (const name of Object.keys(MODEL_PICKERS)) {
+      const p = MODEL_PICKERS[name];
+      if ($(p.menu).hidden) continue;
+      openModelMenu(name, false);
+      $(p.trigger).focus();
+    }
   });
   $('selectAll').addEventListener('click', () => saveTargets(['*']));
   $('selectNone').addEventListener('click', () => saveTargets([]));

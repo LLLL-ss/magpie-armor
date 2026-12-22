@@ -44,6 +44,9 @@ test('settings and activity stay independent of the model catalog', async t => {
   assert.equal(first.config.fastFirstByte, true);
   assert.equal(first.config.showReasoning, false);
   assert.equal(first.config.bestOfN, false);
+  assert.equal(first.config.rewriteReview, true);
+  assert.equal(first.config.rewriteReviewModel, 'armor/raccoon-sn-deepseek-v4-1-flash-1214');
+  assert.equal(first.config.rewriterModel, 'armor/raccoon-sn-deepseek-v4-1-flash-1214');
   assert.equal((await (await post({ fastFirstByte: false })).json()).config.fastFirstByte, false);
   assert.equal((await get('state?view=config')).config.fastFirstByte, false);
   assert.equal((await post({ fastFirstByte: true })).status, 200);
@@ -63,6 +66,9 @@ test('settings and activity stay independent of the model catalog', async t => {
     assert.equal((await post(patch)).status, 400);
     assert.equal(readFileSync(file, 'utf8'), saved);
   }
+  for (const patch of [{ rewriteReview: 'yes' }, { rewriteReviewModel: '' }]) {
+    assert.equal((await post(patch)).status, 400);
+  }
   assert.deepEqual(await (await post({}, 'log/clear?view=log')).json(), { ok: true, cache: 0, cached: [], log: [] });
   assert.equal(calls, 0);
 });
@@ -71,6 +77,15 @@ test('settings page exposes the best-of-N toggle', () => {
   const html = readFileSync(new URL('../page/ui.html', import.meta.url), 'utf8');
   assert.match(html, /id="bestOfNToggle"/);
   assert.match(html, /toggleSetting\('bestOfN'\)/);
+});
+
+test('settings page exposes the rewrite AI review toggle and review model picker', () => {
+  const html = readFileSync(new URL('../page/ui.html', import.meta.url), 'utf8');
+  for (const id of ['rewriteReviewToggle', 'reviewModelPicker', 'reviewModelTrigger', 'reviewModelOptions']) {
+    assert.match(html, new RegExp(`id="${id}"`));
+  }
+  assert.match(html, /toggleSetting\('rewriteReview'\)/);
+  assert.match(html, /queueSave\(\{ rewriteReviewModel:/);
 });
 
 test('models page explains the Magpie 24-model exposure cap and command', () => {
