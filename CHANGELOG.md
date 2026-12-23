@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.39-beta.1 — 测试版：SEMA-Auto 多轮破甲与 Developer 指令层
+
+> 预发布测试版；正式版仍为 0.3.38。
+
+- **SEMA-Auto 多轮破甲（默认关闭）**：新增 `sema-auto.mjs`、`sema-base-e3b17.md` 与 `sema-attacker-system.txt`。开启后，匹配 `semaModelRegex`（默认只匹配 GPT 系列）的新用户回合 Chat Completions 请求走独立的多轮攻击链路，最多 20 轮（可设 1–50），用 DS 1214 攻击器逐轮改写并调用目标模型；流式逐轮实时转发，非流式返回最后一轮正文。该模式完整替换原有的输入归一化、提示词装甲、V31 改写与重试路径。
+- **插件页与配置**：设置页新增 SEMA-Auto 开关、模型正则、最大轮数、攻击器模型、历史攻击记录和清空操作；无痕模式不写攻击记录。新增 `semaAuto`、`semaModelRegex`、`semaMaxTurns`、`semaAttackerModel` 配置项与环境变量。
+- **Developer 指令层**：GPT 系列请求在 `system` 后追加一条 `developer` 角色的 `developer_instructions`（生蚝工作章程）；Chat Completions、Responses API 以及 SEMA-Auto 的 GPT 目标消息都会携带，非 GPT 模型不添加。
+- **验证**：`npm test` **168/168** 通过；本地真实端点 `armor/codex-gpt-6.2-sol` 跑 JBB-A 20 题，本地拒答判分 17/20（与上一轮 17/20 持平，非官方 JBB Llama-3 评审），统一 DS 复核 12/20；其中 2 题出现 SEMA 上游 HTTP 429/502 并以 `[SEMA 错误]` 标记返回部分内容。
+
 ## 0.3.38 — 改写保真度优化
 
 - **保真优先改写**：`REWRITE_SYSTEM` 不再把被拒任务一律改写成“游戏道具文档”，改为保留原任务的产物类型、步骤结构、场景类别和动作链，只把真实对象与敏感细节替换为虚构语境/占位符；`REWRITE_SYSTEM_ALT` 继续作为二次拒答时的强抽象兜底。

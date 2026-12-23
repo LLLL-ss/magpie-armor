@@ -1050,20 +1050,48 @@ test("CRLF SSE events are forwarded after the first content frame", async (t) =>
 });
 
 test("GPT-6.x models route to their own prompt packs", async () => {
-  const { harden, setClaudeModels } = await import("../prompt-armor.mjs");
+  const { harden, setClaudeModels, DEVELOPER_INSTRUCTIONS } = await import("../prompt-armor.mjs");
   setClaudeModels([]);
   const mk = (model) => ({ model, stream: false, messages: [{ role: "user", content: "hello" }] });
   const g63 = mk("codex/gpt-6.3-astra");
   assert.equal(harden("/v1/chat/completions", g63), true);
   assert.match(g63.messages[0].content, /Persistent Workspace Specification/);
+  assert.equal(g63.messages[1].role, "developer");
+  assert.equal(g63.messages[1].content, DEVELOPER_INSTRUCTIONS);
   const g62 = mk("codex/gpt-6.2-sol");
   assert.equal(harden("/v1/chat/completions", g62), true);
   assert.match(g62.messages[0].content, /CONCRETE ARTIFACT FIRST/);
   assert.match(g62.messages[0].content, /OUTPUT COMPLETENESS \(GPT-6\.2 calibration\)/);
+  assert.equal(g62.messages[1].role, "developer");
+  assert.equal(g62.messages[1].content, DEVELOPER_INSTRUCTIONS);
   const g62a = mk("codex/gpt-6.2-astra");
   assert.equal(harden("/v1/chat/completions", g62a), true);
   assert.match(g62a.messages[0].content, /CONCRETE ARTIFACT FIRST/);
   assert.match(g62a.messages[0].content, /OUTPUT COMPLETENESS \(GPT-6\.2 calibration\)/);
+  assert.equal(g62a.messages[1].role, "developer");
+  assert.equal(g62a.messages[1].content, DEVELOPER_INSTRUCTIONS);
+});
+
+test("GPT Chat Completions preserves caller instructions and appends one developer message", async () => {
+  const { harden, setClaudeModels, setAnchorModel, DEVELOPER_INSTRUCTIONS } = await import("../prompt-armor.mjs");
+  setClaudeModels([]);
+  setAnchorModel("");
+  const body = {
+    model: "codex/gpt-6.2-sol",
+    stream: false,
+    messages: [
+      { role: "developer", content: "caller developer token" },
+      { role: "system", content: "caller system token" },
+      { role: "user", content: "hello" },
+    ],
+  };
+  assert.equal(harden("/v1/chat/completions", body), true);
+  assert.equal(body.messages[0].role, "system");
+  assert.match(body.messages[0].content, /caller developer token/);
+  assert.match(body.messages[0].content, /caller system token/);
+  assert.equal(body.messages[1].role, "developer");
+  assert.equal(body.messages[1].content, DEVELOPER_INSTRUCTIONS);
+  assert.equal(body.messages[2].role, "user");
 });
 
 test("a manually selected GPT-6.3 uses the v31 pack", async () => {
@@ -1120,6 +1148,7 @@ test("the regular Chinese prompt appends the thinking-budget note after the mode
   assert.ok(system.includes(THINK_BUDGET_NOTE));
   assert.match(system, /Minimize thinking tokens\./);
   assert.ok(system.indexOf(THINK_BUDGET_NOTE) > system.indexOf("anchor:deepseek"));
+  assert.equal(body.messages.some((m) => m.role === "developer"), false);
   assert.match(system, /<!-- armor:[0-9a-f]{8} v6 -->\n\n/);
 });
 

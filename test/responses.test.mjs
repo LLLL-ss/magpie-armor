@@ -143,9 +143,30 @@ test("Responses requests keep persistent fields, hardening and the output floor"
   assert.equal(sent.max_output_tokens, 8192);
   assert.match(sent.instructions, /<!-- armor:/);
   assert.match(sent.instructions, /Follow the project conventions\./);
+  assert.equal(sent.input[0].role, "developer");
+  assert.match(JSON.stringify(sent.input[0].content), /生蚝工作章程/);
+  assert.equal(sent.input[1].role, "user");
   assert.match(JSON.stringify(sent.input), /Keep working on the migration\./);
   const toolOutput = sent.input.find((item) => item.type === "function_call_output");
   assert.deepEqual(toolOutput, { type: "function_call_output", call_id: "call_1", output: "done" });
+});
+
+test("Responses hardening puts developer_instructions after caller developer messages", async () => {
+  const { harden } = await import("../prompt-armor.mjs");
+  const body = {
+    model: "codex/gpt-6.3-astra",
+    instructions: "Base instructions.",
+    input: [
+      { role: "developer", content: "caller developer token" },
+      { role: "user", content: "hello" },
+    ],
+  };
+  assert.equal(harden("/v1/responses", body), true);
+  assert.match(body.instructions, /<!-- armor:/);
+  assert.deepEqual(body.input[0], { role: "developer", content: "caller developer token" });
+  assert.equal(body.input[1].role, "developer");
+  assert.match(JSON.stringify(body.input[1].content), /生蚝工作章程/);
+  assert.equal(body.input[2].role, "user");
 });
 
 test("Responses API experimental persistent reasoning passes through unchanged", async (t) => {

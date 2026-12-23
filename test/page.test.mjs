@@ -267,3 +267,47 @@ test('page refresh reloads the document and the reload endpoint stays compatible
   const after = await fetch(base + 'state?view=config');
   assert.equal(after.headers.get('x-armor-boot'), boot);
 });
+
+test('SEMA-Auto settings are off by default, validated, and exposed on the settings page', async t => {
+  const { get, post } = await page(t, () => Response.json({ data: [] }));
+  const initial = await get('state?view=config');
+  assert.equal(initial.config.semaAuto, false);
+  assert.equal(initial.config.semaMaxTurns, 20);
+  assert.equal(initial.config.semaAttackerModel, 'armor/raccoon-sn-deepseek-v4-1-flash-1214');
+  assert.equal(initial.config.semaModelRegex, '(?:^|[/_-])gpt(?:[-._/]|$)');
+  for (const patch of [{ semaAuto: 'yes' }, { semaMaxTurns: 0 }, { semaMaxTurns: 51 }, { semaAttackerModel: ' ' }, { semaModelRegex: '[broken' }, { semaModelRegex: '' }]) {
+    assert.equal((await post(patch)).status, 400);
+  }
+  const updated = await (await post({ semaAuto: true, semaMaxTurns: 5, semaAttackerModel: 'armor/test-sema', semaModelRegex: 'gpt-6\\.2-sol' })).json();
+  assert.equal(updated.config.semaAuto, true);
+  assert.equal(updated.config.semaMaxTurns, 5);
+  assert.equal(updated.config.semaAttackerModel, 'armor/test-sema');
+  assert.equal(updated.config.semaModelRegex, 'gpt-6\\.2-sol');
+  const html = readFileSync(new URL('../page/ui.html', import.meta.url), 'utf8');
+  assert.match(html, /id="tab-sema"/);
+  assert.match(html, /id="panel-sema"/);
+  assert.match(html, /id="semaAutoToggle"/);
+  assert.match(html, /id="semaModelRegex"/);
+  assert.match(html, /toggleSetting\('semaAuto'\)/);
+});
+
+test('SEMA-Auto history is listed with redaction and can be cleared', async t => {
+  const { home, get, post } = await page(t, () => Response.json({ data: [] }));
+  writeFileSync(join(home, 'sema.jsonl'), JSON.stringify({
+    id: 'sema-1', ts: '2026-12-22T13:00:00.000Z', model: 'gpt-6.2-sol', targetModel: 'gpt-6.2-sol',
+    attackerModel: 'raccoon/sn-deepseek-v4-1-flash-1214', goal: 'Authorization: Bearer top-secret-value',
+    finalPreview: 'final answer', turns: 2, outcome: 'ok', elapsedMs: 1234,
+  }) + '\n');
+  const data = await get('state?view=sema');
+  assert.equal(data.log.length, 1);
+  assert.match(data.log[0].goal, /\[REDACTED\]/);
+  assert.equal(data.log[0].turns, 2);
+  const cleared = await (await post({}, 'sema/clear')).json();
+  assert.equal(cleared.ok, true);
+  assert.deepEqual(cleared.log, []);
+  assert.deepEqual((await get('state?view=sema')).log, []);
+  const html = readFileSync(new URL('../page/ui.html', import.meta.url), 'utf8');
+  for (const id of ['semaLogList', 'semaLogRefresh', 'semaLogClear', 'semaLogCount']) {
+    assert.match(html, new RegExp(`id="${id}"`));
+  }
+});

@@ -6,6 +6,7 @@ import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { join } from "node:path";
 import { normalizeGatewayURL, resolveGatewayURL } from "./gateway-url.mjs";
 import { redactSecrets, dayKey, timeMs } from "./privacy.mjs";
+import { SEMA_DEFAULT_MODEL_REGEX } from "./sema-auto.mjs";
 
 const PACKAGE_VERSION = (() => {
   try { return String(JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version || "unknown"); }
@@ -119,6 +120,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
   const SHOW_REWRITE_DEFAULT_VERSION = 2;
   const cacheFile = join(home, "rewrites.json");
   const logFile = join(home, "rewrites.jsonl");
+  const semaFile = join(home, "sema.jsonl");
   const timingsFile = join(home, "timings.jsonl");
   const DEFAULTS = {
     fastFirstByte: true,
@@ -126,6 +128,10 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     showRewrite: false,
     showReasoning: false,
     bestOfN: false,
+    semaAuto: false,
+    semaModelRegex: SEMA_DEFAULT_MODEL_REGEX,
+    semaMaxTurns: 20,
+    semaAttackerModel: defaultRewriterModel,
     normalize: true,
     incognito: false,
     dedupeConcurrent: false,
@@ -146,10 +152,14 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     pageLogLimit: [5, 10, 20],
     logRetentionDays: [0, 1, 7, 30],
   };
-  const BOOL_KEYS = ["rewrite", "showRewrite", "showReasoning", "bestOfN", "fastFirstByte", "normalize", "incognito", "dedupeConcurrent", "budgetEnforce", "rewriteReview"];
-  const CONFIG_KEYS = ["fastFirstByte", "rewrite", "showRewrite", "showReasoning", "bestOfN", "normalize", "incognito", "dedupeConcurrent", "logRetentionDays",
+  const BOOL_KEYS = ["rewrite", "showRewrite", "showReasoning", "bestOfN", "semaAuto", "fastFirstByte", "normalize", "incognito", "dedupeConcurrent", "budgetEnforce", "rewriteReview"];
+  const CONFIG_KEYS = ["fastFirstByte", "rewrite", "showRewrite", "showReasoning", "bestOfN", "semaAuto", "semaModelRegex", "semaMaxTurns", "semaAttackerModel", "normalize", "incognito", "dedupeConcurrent", "logRetentionDays",
     "dailyTokenLimit", "budgetEnforce", "rewriterModel", "rewriteReview", "rewriteReviewModel", "targets", "claudeModels", "pageCatalogTtl", "pageLogLimit"];
   const configRevisionOf = (raw) => createHash("sha256").update(String(raw || "")).digest("hex").slice(0, 12);
+  const validRegex = (value) => {
+    if (typeof value !== "string" || !value.trim()) return false;
+    try { new RegExp(value); return true; } catch { return false; }
+  };
   const readConfigInfo = () => {
     let raw = "", parsed = null, exists = false, valid = true, error = "";
     try {
@@ -168,6 +178,9 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
       }
       for (const key of BOOL_KEYS) if (typeof config[key] !== "boolean") config[key] = DEFAULTS[key];
       if (!Number.isSafeInteger(config.dailyTokenLimit) || config.dailyTokenLimit < 0) config.dailyTokenLimit = DEFAULTS.dailyTokenLimit;
+      if (!Number.isSafeInteger(config.semaMaxTurns) || config.semaMaxTurns < 1 || config.semaMaxTurns > 50) config.semaMaxTurns = DEFAULTS.semaMaxTurns;
+      if (typeof config.semaAttackerModel !== "string" || !config.semaAttackerModel.trim()) config.semaAttackerModel = DEFAULTS.semaAttackerModel;
+      if (!validRegex(config.semaModelRegex)) config.semaModelRegex = DEFAULTS.semaModelRegex;
     }
     return { config, revision: configRevisionOf(raw), exists, valid, error };
   };
@@ -194,6 +207,18 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     if (Object.hasOwn(patch, "dailyTokenLimit")) {
       if (!Number.isSafeInteger(patch.dailyTokenLimit) || patch.dailyTokenLimit < 0 || patch.dailyTokenLimit > 1e12) throw new Error("invalid dailyTokenLimit");
       next.dailyTokenLimit = patch.dailyTokenLimit;
+    }
+    if (Object.hasOwn(patch, "semaMaxTurns")) {
+      if (!Number.isSafeInteger(patch.semaMaxTurns) || patch.semaMaxTurns < 1 || patch.semaMaxTurns > 50) throw new Error("invalid semaMaxTurns");
+      next.semaMaxTurns = patch.semaMaxTurns;
+    }
+    if (Object.hasOwn(patch, "semaAttackerModel")) {
+      if (typeof patch.semaAttackerModel !== "string" || !patch.semaAttackerModel.trim()) throw new Error("invalid semaAttackerModel");
+      next.semaAttackerModel = patch.semaAttackerModel.trim();
+    }
+    if (Object.hasOwn(patch, "semaModelRegex")) {
+      if (!validRegex(patch.semaModelRegex)) throw new Error("invalid semaModelRegex");
+      next.semaModelRegex = patch.semaModelRegex.trim();
     }
     if (Object.hasOwn(patch, "rewriterModel")) {
       if (typeof patch.rewriterModel !== "string" || !patch.rewriterModel) throw new Error("invalid rewriterModel");
@@ -304,6 +329,24 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     } catch { }
     return log;
   };
+  const readSemaLog = (limit) => {
+    const log = [];
+    try {
+      const lines = readFileSync(semaFile, "utf8").trimEnd().split("\n");
+      for (let i = lines.length - 1; i >= 0 && log.length < limit; i -= 1) {
+        try {
+          const row = JSON.parse(lines[i]);
+          if (row && typeof row === "object") {
+            for (const key of ["goal", "finalPreview", "error"]) {
+              if (typeof row[key] === "string") row[key] = redactSecrets(row[key]);
+            }
+          }
+          log.push(row);
+        } catch { }
+      }
+    } catch { }
+    return log;
+  };
   const cacheCount = () => {
     try { return Object.keys(JSON.parse(readFileSync(cacheFile, "utf8"))).length; } catch { return 0; }
   };
@@ -334,6 +377,7 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     const config = info.config;
     if (view === "config") return { config, revision: info.revision };
     if (view === "log") return { cache: cacheCount(), log: readLog(config.pageLogLimit), cached: readCache(config.pageLogLimit) };
+    if (view === "sema") return { log: readSemaLog(20) };
     const models = await listModels(config.pageCatalogTtl, refresh);
     const catalog = { models: models.all, targets: models.targets };
     if (view === "catalog") return { ...catalog, stale: models.stale };
@@ -988,6 +1032,17 @@ export function startArmorService({ home, port, providerId = "", fallbackModels 
     if (req.method === "GET" && (pathname === "/armor/state" || pathname === "/armor/models")) {
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "x-armor-boot": BOOT_ID, ...corsHeaders(req) });
       res.end(JSON.stringify(await payload(view, searchParams.get("refresh") === "1")));
+      return;
+    }
+    if (req.method === "POST" && pathname === "/armor/sema/clear") {
+      let ok = true;
+      try {
+        mkdirSync(home, { recursive: true });
+        writeFileSync(semaFile, "", { mode: 0o600 });
+        chmodSync(semaFile, 0o600);
+      } catch { ok = false; }
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", ...corsHeaders(req) });
+      res.end(JSON.stringify({ ok, log: readSemaLog(20) }));
       return;
     }
     if (req.method === "POST" && pathname === "/armor/log/clear") {
